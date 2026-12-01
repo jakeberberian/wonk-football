@@ -12,9 +12,8 @@ import {
   halfPoint,
   MAX_IMPLIED,
   MAX_PROP_IMPLIED,
-  outrightImplied,
+  propImplied,
   scorerImplied,
-  twoWayPropImplied,
 } from './odds';
 import { REGULAR_SEASON_WEEKS } from './rules';
 import { DEFAULT_SEED, Rng, type GameModel, type SimulationResult } from './simulator';
@@ -110,15 +109,26 @@ export interface BoardLine {
 
 export type BetResult = 'open' | 'won' | 'lost' | 'void';
 
+export interface ParlayLeg {
+  market: Market;
+  gameId: string;
+  pick: string;
+  line: number | null;
+  price: number;
+  result: BetResult;
+}
+
 export interface Bet {
   id: number;
   teamId: string;
   week: number;
-  market: Market;
+  market: Market | 'parlay';
   gameId: string | null;
   pick: string;
   line: number | null;
   price: number;
+  /** Only on parlays. */
+  legs?: ParlayLeg[] | null;
   stake: number;
   placedAt: string;
   result: BetResult;
@@ -142,6 +152,8 @@ export interface BookSettings {
   bankroll: number;
   maxStake: number;
   maxPropStake: number;
+  /** Total allowed on parlays each week. */
+  maxParlayStake: number;
 }
 
 export interface BookState {
@@ -283,7 +295,7 @@ export const recordChance = (past: number, next: number): number => next / (past
 function twoWay(market: Market, picks: [string, string], p: number, line: number | null): BoardLine[] {
   if (p <= 0 || p >= 1) return [];
   const chances = [p, 1 - p];
-  const both = chances.map(twoWayPropImplied);
+  const both = chances.map(propImplied);
   if (Math.max(...both) <= MAX_PROP_IMPLIED) {
     return picks.map((pick, i) => makeLine(market, null, pick, both[i], line));
   }
@@ -380,7 +392,7 @@ export function buildBoard(
       const p = chance(id);
       // Nothing is offered on a result that never happened in the simulation.
       if (p <= 0) continue;
-      const implied = market === 'champion' ? outrightImplied(p) : futureImplied(p);
+      const implied = futureImplied(p);
       if (implied > (market === 'champion' ? MAX_IMPLIED : MAX_PROP_IMPLIED)) continue;
       lines.push(makeLine(market, null, id, implied));
     }
@@ -475,6 +487,16 @@ export function blockedReason(
   return againstSeed ? OWN : null;
 }
 
+/** What's left of this week's parlay limit. Mirrors book.sql. */
+export const parlayRoom = (bets: readonly Bet[], week: number, settings: BookSettings): number =>
+  Math.max(
+    0,
+    settings.maxParlayStake -
+      bets
+        .filter((b) => b.market === 'parlay' && b.week === week && b.result !== 'void')
+        .reduce((sum, b) => sum + b.stake, 0),
+  );
+
 /** What a winning bet returns, stake included, to the cent. */
 export function winReturn(stake: number, price: number): number {
   return Math.round((stake + (price > 0 ? (stake * price) / 100 : (stake * 100) / -price)) * 100) / 100;
@@ -482,11 +504,14 @@ export function winReturn(stake: number, price: number): number {
 
 /** A bet in plain words: what was taken, and where. */
 export function describeBet(
-  bet: { market: Market; gameId: string | null; pick: string; line: number | null },
+  bet: { market: Market | 'parlay'; gameId: string | null; pick: string; line: number | null; legs?: ParlayLeg[] | null },
   week: number,
   games: readonly Game[],
   name: (teamId: string) => string,
 ): { title: string; detail: string } {
+  if (bet.market === 'parlay') {
+    return { title: `${bet.legs?.length ?? 0}-leg parlay`, detail: `Week ${week}` };
+  }
   const game = bet.gameId ? games.find((g) => g.id === bet.gameId) : undefined;
   const matchup = game ? `${name(game.teamAId)} vs ${name(game.teamBId)}` : '';
   const side = bet.pick === 'over' ? 'Over' : 'Under';

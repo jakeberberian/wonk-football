@@ -2,45 +2,62 @@
  * Turns model probabilities into sportsbook-style prices, shaded in the house's
  * favour.
  *
- * Even game lines are -120 both ways and moneylines carry the same edge. The
- * model only knows each team's scoring so far, so someone who knows about 4
- * points more than it does (an injury, a bye, a lineup change) still beats -120.
- * Props and novelty bets are for fun and harder to price, so their edge is much
- * bigger.
+ * The house edge is the share of a fair payout the book keeps. It is smallest
+ * near 50/50 and grows toward the long shots, where a small error in the model
+ * matters most. Even game lines are -120 both ways. The model works from each
+ * team's scoring and roster, so someone who knows about 4 points more than it
+ * does (a late injury, a lineup change) still beats -120. Props and futures are
+ * for fun and harder to price, so their edge is much bigger. Parlays pay far
+ * less than their legs multiplied together.
  */
 import { normalCdf, type GameModel } from './simulator';
 
-/** Two-way game markets: an even line is -120 / -120, adding up to about 109.1%. */
-export const GAME_OVERROUND = 12 / 11;
-/** Championship odds can't be tested on one season, so the edge is much bigger. */
-export const OUTRIGHT_OVERROUND = 1.75;
-/** Every championship price is shaded by at least this much probability (+4,900 at the longest). */
-export const OUTRIGHT_MIN_MARGIN = 0.02;
+export interface Curve {
+  /** House edge on a 50/50 pick. */
+  even: number;
+  /** House edge that a pick approaches as its chance falls toward zero. */
+  tail: number;
+}
 
-export const LONGEST_PRICE = 10_000;
-/** If a side is more likely than this after the edge, the market comes down. */
+export const CURVES = {
+  /** Moneylines: the same -120 as other game lines when even. */
+  game: { even: 1 / 12, tail: 0.6 },
+  /** Yes-or-no, over/under and weekly scorer props. An even one is -170 each way. */
+  prop: { even: 0.2, tail: 0.8 },
+  /** Season-long picks, including the champion. */
+  future: { even: 0.25, tail: 0.85 },
+} as const satisfies Record<string, Curve>;
+
+/** The longest price offered on anything. It also limits how much one hit can win. */
+export const LONGEST_PRICE = 2_500;
+/** The shortest price a favourite can be quoted at. */
+export const SHORTEST_PRICE = -10_000;
+/** If a side of a game is more likely than this after the edge, the winner market comes down. */
 export const MAX_IMPLIED = 0.97;
+/** The same limit for props and futures. */
+export const MAX_PROP_IMPLIED = 0.9;
 
 /**
- * Implied probability of one side of a two-way market, with half the edge added.
- * A spread or total sits on the half point nearest the model's number, so both
- * sides are priced as even: gameImplied(0.5).
+ * The implied probability to price `p` at. Below 50% the edge climbs from
+ * `even` toward `tail` as the pick gets longer. Above 50% the favourite carries
+ * the same extra probability as an even pick, so a lopsided two-way market adds
+ * up to more than an even one.
  */
-export const gameImplied = (p: number): number => p + (GAME_OVERROUND - 1) / 2;
+export function shade(p: number, curve: Curve): number {
+  if (p >= 0.5) return p + 0.5 / (1 - curve.even) - 0.5;
+  const edge = curve.even + (curve.tail - curve.even) * (1 - 2 * p) ** 2;
+  return p / (1 - edge);
+}
 
-/** Implied probability of a championship price. */
-export const outrightImplied = (p: number): number => Math.max(p * OUTRIGHT_OVERROUND, p + OUTRIGHT_MIN_MARGIN);
-
-/*
- * Props and the other futures are for fun and harder to trust, so they carry a
- * much bigger edge here and a smaller stake limit in the database. The minimum
- * margin keeps the longest of them at about +1,900.
+/**
+ * Implied probability of one side of a game line. A spread or total sits on the
+ * half point nearest the model's number, so both sides are priced as even:
+ * gameImplied(0.5).
  */
-export const PROP_OVERROUND = 1.75;
-export const PROP_MIN_MARGIN = 0.05;
-export const FUTURE_MAX_MARGIN = 0.2;
-export const TWO_WAY_PROP_MARGIN = 0.12;
-export const MAX_PROP_IMPLIED = 0.9;
+export const gameImplied = (p: number): number => shade(p, CURVES.game);
+export const propImplied = (p: number): number => shade(p, CURVES.prop);
+export const futureImplied = (p: number): number => shade(p, CURVES.future);
+
 /**
  * How far weekly scorer chances are trusted. The rest is spread evenly. In the
  * back-test the model did a little better than guessing on the highest scorer
@@ -50,16 +67,8 @@ export const SCORER_TRUST = { top_scorer: 0.7, low_scorer: 0.4 } as const;
 
 export function scorerImplied(market: keyof typeof SCORER_TRUST, p: number, field: number): number {
   const trust = SCORER_TRUST[market];
-  const q = trust * p + (1 - trust) / field;
-  return Math.max(q * PROP_OVERROUND, q + PROP_MIN_MARGIN);
+  return propImplied(trust * p + (1 - trust) / field);
 }
-
-/** Season-long "this team will" prices: 75% shading, between 5 and 20 points. */
-export const futureImplied = (p: number): number =>
-  Math.min(Math.max(p * PROP_OVERROUND, p + PROP_MIN_MARGIN), p + FUTURE_MAX_MARGIN);
-
-/** One side of a two-way prop: an even one is -165 / -165. */
-export const twoWayPropImplied = (p: number): number => p + TWO_WAY_PROP_MARGIN;
 
 /** Rounds toward a shorter price, so rounding never gives away the edge. */
 function roundPrice(value: number): number {
@@ -73,11 +82,37 @@ function roundPrice(value: number): number {
 /** American odds for an implied probability strictly between 0 and 1. */
 export function americanOdds(p: number): number {
   if (p <= 0) return LONGEST_PRICE;
-  if (p >= 1) return -LONGEST_PRICE;
+  if (p >= 1) return SHORTEST_PRICE;
   const raw = p >= 0.5 ? (-100 * p) / (1 - p) : (100 * (1 - p)) / p;
-  const price = Math.min(LONGEST_PRICE, Math.max(-LONGEST_PRICE, roundPrice(raw)));
+  const price = Math.min(LONGEST_PRICE, Math.max(SHORTEST_PRICE, roundPrice(raw)));
   // -100 and +100 are the same bet. Books show +100.
   return price === -100 ? 100 : price;
+}
+
+/**
+ * Parlays: two or three game lines from different matchups. The legs' payouts
+ * are multiplied, then only part of the winnings is paid, and less of it with a
+ * third leg. At -120 a leg that is about +175 for two (fair is +300) and +280
+ * for three (fair is +700). Also in book.sql.
+ */
+export const PARLAY = { minLegs: 2, maxLegs: 3, payout: { 2: 0.75, 3: 0.55 } } as const;
+
+/** What $1 returns at a price, stake included. */
+export const decimalOdds = (price: number): number => (price > 0 ? 1 + price / 100 : 1 + 100 / -price);
+
+/**
+ * The price of a parlay, or null if it isn't allowed: the wrong number of legs,
+ * or a combination that would pay no more than its best leg on its own.
+ */
+export function parlayPrice(prices: readonly number[]): number | null {
+  const share = (PARLAY.payout as Record<number, number>)[prices.length];
+  if (!share) return null;
+  const each = prices.map(decimalOdds);
+  const paid = 1 + (each.reduce((product, d) => product * d, 1) - 1) * share;
+  const raw = paid >= 2 ? (paid - 1) * 100 : -100 / (paid - 1);
+  const rounded = Math.min(LONGEST_PRICE, Math.max(SHORTEST_PRICE, roundPrice(raw)));
+  const price = rounded === -100 ? 100 : rounded;
+  return decimalOdds(price) > Math.max(...each) + 1e-9 ? price : null;
 }
 
 export function formatPrice(price: number): string {

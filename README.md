@@ -1,8 +1,8 @@
 # Wonk Football League: 2026 Playoff Machine
 
 Pick the remaining games and see the standings, your path to the playoffs, the
-brackets for our 12-team league. Built with Next.js
-(App Router), TypeScript and Tailwind CSS.
+brackets for our 12-team league, plus a play-money sportsbook in pre-production.
+Built with Next.js (App Router), TypeScript and Tailwind CSS.
 
 Team names, manager names, scores and trades live in a Supabase database, **not in
 this repo**. The repo only ships a made-up sample league.
@@ -13,6 +13,7 @@ this repo**. The repo only ships a made-up sample league.
 | --- | --- |
 | Tables | `supabase/schema.sql`. Row level security is on, so public keys can't read them. |
 | Read-only feed | `supabase/functions/league` |
+| Sportsbook | `supabase/book.sql` and `supabase/functions/book` |
 | Host settings | `LEAGUE_DATA_URL` and `LEAGUE_DATA_KEY` in Vercel |
 
 The site checks the database about once a minute, so **score updates need no
@@ -74,11 +75,45 @@ at half value. Within 10 points is B and B; 25 or more gets A- or better. The
 pick values, the half-value discount and the letter cutoffs are judgment calls,
 set at the top of the script.
 
-## Odds screen
+## Wonk Sportsbook
 
-Hidden on the live site while it's being worked on. It still shows on Vercel
-preview deployments, or set `SHOW_ODDS` in `src/app/page.tsx` to turn it on
-everywhere. It takes no bets.
+Play money only. It replaces the Odds tab. The live site hides it; preview
+deployments show it (set `SHOW_ODDS` in `src/app/page.tsx` to turn it on
+everywhere). **Previews use the same database as the live site**, so clear test
+accounts and bets before launch.
+
+Setup: run `supabase/book.sql` once, deploy `supabase/functions/book` with JWT
+verification on, and keep `LEAGUE_DATA_URL` and `LEAGUE_DATA_KEY` set for the
+environment. The site finds the `book` function next to the `league` one.
+
+Weekly routine for the commissioner:
+
+1. Enter last week's final scores and the next matchups, update rosters, then
+   wait a minute.
+2. Sign in on the Sportsbook tab and tap **Post Week N lines**.
+3. Betting closes at the Thursday kickoff (`book_weeks` table), or as soon as any
+   game row changes. If injury news moves a line first, re-post.
+
+Rules the database enforces:
+
+- Everyone starts with $1,000. A name and 4-digit PIN signs in. The first visit
+  creates the PIN. Five wrong tries lock the name for an hour.
+- $250 per game or champion pick, $100 on each other pick.
+- Parlays: 2 or 3 game lines from different matchups, $100 a week in total.
+- No betting against your own team, or backing this week's opponent in futures.
+- Others see a week's bets after it closes.
+
+Pricing lives in `src/lib/odds.ts`:
+
+- The house edge is smallest at 50/50 and grows toward long shots, with a bigger
+  curve for props and a bigger one again for futures. Even spreads, totals and
+  moneylines are -120. An even yes-or-no prop is -170.
+- Nothing pays longer than +2500.
+- A parlay pays 75% of the multiplied winnings with two legs and 55% with three.
+  `supabase/book.sql` repeats this math, so change both together.
+
+To cancel a mistake, set `voided` to true on the row in `book_bets`. To reset the
+commissioner's PIN, delete that row in `book_accounts`.
 
 ## Weekly roster update
 

@@ -60,6 +60,8 @@ create table public.book_bets (
   line numeric(6, 2),
   price int not null check (abs(price) between 100 and 10000),
   stake int not null check (stake > 0),
+  -- A parlay's game legs, each at the price it was taken. Null on single bets.
+  legs jsonb,
   -- Other people see a bet once its board has closed.
   closes_at timestamptz not null,
   -- For the commissioner to cancel an obvious pricing mistake.
@@ -82,7 +84,7 @@ revoke all on public.book_weeks, public.book_accounts, public.book_sessions, pub
   from anon, authenticated;
 
 insert into public.league_info (key, value) values
-  ('book', '{"commissioner": "t01", "bankroll": 1000, "maxStake": 250, "maxPropStake": 100}')
+  ('book', '{"commissioner": "t01", "bankroll": 1000, "maxStake": 250, "maxPropStake": 100, "maxParlayStake": 100}')
 on conflict (key) do nothing;
 
 create or replace function public.book_stamp() returns text
@@ -121,6 +123,69 @@ language sql stable set search_path = public as $$
   group by t.team;
 $$;
 
+-- A game line against the final score: 'open', 'won', 'lost' or 'void'.
+create or replace function public.book_game_result(p_game text, p_market text, p_pick text, p_line numeric)
+returns text
+language plpgsql stable set search_path = public as $$
+declare
+  g games;
+  mine numeric;
+  other numeric;
+begin
+  select * into g from games where id = p_game;
+  if not found or g.status <> 'final' then return 'open'; end if;
+  if p_market = 'total' then
+    if g.score_a + g.score_b = p_line then return 'void'; end if;
+    return case when (g.score_a + g.score_b > p_line) = (p_pick = 'over') then 'won' else 'lost' end;
+  end if;
+  if p_pick = g.team_a then mine := g.score_a; other := g.score_b;
+  elsif p_pick = g.team_b then mine := g.score_b; other := g.score_a;
+  else return 'void';
+  end if;
+  mine := mine + coalesce(p_line, 0);
+  if mine = other then return 'void'; end if;
+  return case when mine > other then 'won' else 'lost' end;
+end;
+$$;
+
+-- What $1 returns at a price, stake included.
+create or replace function public.book_decimal(price int) returns numeric
+language sql immutable as $$
+  select case when price > 0 then 1 + price / 100.0 else 1 + 100.0 / -price end;
+$$;
+
+-- The price of a parlay, or null if it isn't allowed. Same rules as parlayPrice()
+-- in src/lib/odds.ts: two or three legs, part of the multiplied winnings paid,
+-- rounded toward the house, +2500 at the longest.
+create or replace function public.book_parlay_price(prices int[]) returns int
+language plpgsql immutable as $$
+declare
+  share numeric := case array_length(prices, 1) when 2 then 0.75 when 3 then 0.55 end;
+  product numeric := 1;
+  best numeric := 0;
+  p int;
+  paid numeric;
+  raw numeric;
+  size numeric;
+  step int;
+  result int;
+begin
+  if share is null then return null; end if;
+  foreach p in array prices loop
+    product := product * public.book_decimal(p);
+    best := greatest(best, public.book_decimal(p));
+  end loop;
+  paid := 1 + (product - 1) * share;
+  raw := case when paid >= 2 then (paid - 1) * 100 else -100 / (paid - 1) end;
+  size := abs(raw);
+  step := case when size < 200 then 5 when size < 500 then 10 when size < 1000 then 25 when size < 5000 then 100 else 500 end;
+  result := case when raw > 0 then floor(size / step + 0.000001) * step else -ceil(size / step - 0.000001) * step end;
+  result := least(2500, greatest(-10000, result));
+  if result = -100 then result := 100; end if;
+  return case when public.book_decimal(result) > best + 0.000000001 then result end;
+end;
+$$;
+
 -- 'open', 'won', 'lost' or 'void' (stake returned).
 create or replace function public.book_result(b public.book_bets) returns text
 language plpgsql stable set search_path = public as $$
@@ -129,7 +194,6 @@ declare
   ids text[];
   pending int;
   mine numeric;
-  other numeric;
   best numeric;
   worst numeric;
   happened boolean;
@@ -140,19 +204,21 @@ begin
   if b.voided then return 'void'; end if;
 
   if b.market in ('moneyline', 'spread', 'total') then
-    select * into g from games where id = b.game_id;
-    if g.status <> 'final' then return 'open'; end if;
-    if b.market = 'total' then
-      if g.score_a + g.score_b = b.line then return 'void'; end if;
-      return case when (g.score_a + g.score_b > b.line) = (b.pick = 'over') then 'won' else 'lost' end;
-    end if;
-    if b.pick = g.team_a then mine := g.score_a; other := g.score_b;
-    elsif b.pick = g.team_b then mine := g.score_b; other := g.score_a;
-    else return 'void';
-    end if;
-    mine := mine + coalesce(b.line, 0);
-    if mine = other then return 'void'; end if;
-    return case when mine > other then 'won' else 'lost' end;
+    return book_game_result(b.game_id, b.market, b.pick, b.line);
+  end if;
+
+  -- One losing leg loses it. Refunded legs drop out.
+  if b.market = 'parlay' then
+    return (
+      select case
+        when count(*) filter (where r = 'lost') > 0 then 'lost'
+        when count(*) filter (where r = 'open') > 0 then 'open'
+        when count(*) filter (where r = 'won') = 0 then 'void'
+        else 'won' end
+      from (
+        select book_game_result(e ->> 'gameId', e ->> 'market', e ->> 'pick', (e ->> 'line')::numeric) as r
+        from jsonb_array_elements(b.legs) e
+      ) x);
   end if;
 
   if b.market in ('top_scorer', 'low_scorer', 'best_score', 'nailbiter', 'two_hundred', 'loses_150', 'week_high') then
@@ -262,21 +328,50 @@ language sql immutable as $$
   select round(stake + case when price > 0 then stake * price / 100.0 else stake * 100.0 / -price end, 2);
 $$;
 
+-- The price a winning bet is paid at. If a parlay leg was refunded, the other
+-- legs are priced again (one leg left pays its own price), never above the
+-- price taken.
+create or replace function public.book_settle_price(b public.book_bets) returns int
+language plpgsql stable set search_path = public as $$
+declare
+  live int[];
+  again int;
+begin
+  if b.market <> 'parlay' then return b.price; end if;
+  select array_agg((e ->> 'price')::int) into live
+    from jsonb_array_elements(b.legs) e
+    where book_game_result(e ->> 'gameId', e ->> 'market', e ->> 'pick', (e ->> 'line')::numeric) <> 'void';
+  if coalesce(array_length(live, 1), 0) in (0, jsonb_array_length(b.legs)) then return b.price; end if;
+  if array_length(live, 1) = 1 then
+    again := live[1];
+  else
+    again := coalesce(book_parlay_price(live),
+                      (select p from unnest(live) p order by book_decimal(p) desc limit 1));
+  end if;
+  return case when book_decimal(again) < book_decimal(b.price) then again else b.price end;
+end;
+$$;
+
 -- Every bet with its result and what it has paid back so far.
 create or replace function public.book_ledger()
 returns table (bet public.book_bets, result text, paid numeric)
 language sql stable set search_path = public as $$
   select b, r.result,
-         case r.result when 'won' then book_return(b.stake, b.price) when 'void' then b.stake else 0 end
+         case r.result when 'won' then book_return(b.stake, book_settle_price(b)) when 'void' then b.stake else 0 end
   from book_bets b cross join lateral (select book_result(b) as result) r;
 $$;
 
 create or replace function public.book_bet_json(b public.book_bets, result text, paid numeric) returns jsonb
-language sql immutable as $$
+language sql stable set search_path = public as $$
   select jsonb_build_object(
     'id', b.id, 'teamId', b.team_id, 'week', b.week, 'market', b.market, 'gameId', b.game_id,
     'pick', b.pick, 'line', b.line, 'price', b.price, 'stake', b.stake, 'placedAt', b.placed_at,
-    'result', result, 'paid', paid, 'returns', public.book_return(b.stake, b.price));
+    'result', result, 'paid', paid, 'returns', public.book_return(b.stake, b.price),
+    'legs', (
+      select jsonb_agg(e.leg || jsonb_build_object('result', public.book_game_result(
+               e.leg ->> 'gameId', e.leg ->> 'market', e.leg ->> 'pick', (e.leg ->> 'line')::numeric))
+             order by e.n)
+      from jsonb_array_elements(b.legs) with ordinality as e (leg, n)));
 $$;
 
 -- Saves a board after checking that it's well formed and priced from today's scores.
@@ -327,6 +422,7 @@ begin
     price := (entry ->> 'price')::numeric;
     line := (entry ->> 'line')::numeric;
     if m is null or pick is null or price is null or price <> trunc(price) or abs(price) not between 100 and 10000
+       or price > 2500
        or entry ->> 'key' is distinct from concat(m, ':', coalesce(gid, ''), ':', pick)
        or (entry ->> 'key') = any (seen) then
       return jsonb_build_object('error', 'A line is malformed.');
@@ -414,6 +510,11 @@ declare
   cap int;
   already int;
   available numeric;
+  leg jsonb;
+  taken jsonb := '[]';
+  used text[] := '{}';
+  prices int[] := '{}';
+  total_price int;
 begin
   select value into settings from league_info where key = 'book';
   commissioner := settings ->> 'commissioner';
@@ -532,6 +633,79 @@ begin
     return jsonb_build_object('ok', true);
   end if;
 
+  if action = 'parlay' then
+    perform 1 from book_accounts where team_id = me for update;
+
+    select * into board from book_boards order by id desc limit 1;
+    if board.id is null or board.id is distinct from (payload ->> 'boardId')::bigint then
+      return jsonb_build_object('error', 'The lines have changed. Check the new price.');
+    end if;
+    select closes_at into cutoff from book_weeks where week = board.week;
+    if now() >= cutoff or board.stamp <> book_stamp() then
+      return jsonb_build_object('error', 'Betting is closed.');
+    end if;
+    if jsonb_typeof(payload -> 'legs') is distinct from 'array'
+       or jsonb_array_length(payload -> 'legs') not between 2 and 3 then
+      return jsonb_build_object('error', 'A parlay needs 2 or 3 legs.');
+    end if;
+
+    for leg in select * from jsonb_array_elements(payload -> 'legs') loop
+      select e into offer from jsonb_array_elements(board.lines) e where e ->> 'key' = leg ->> 'key';
+      if offer is null or (offer ->> 'price')::numeric is distinct from (leg ->> 'price')::numeric then
+        return jsonb_build_object('error', 'The lines have changed. Check the new price.');
+      end if;
+      m := offer ->> 'market';
+      chosen := offer ->> 'pick';
+      gid := offer ->> 'gameId';
+      if m not in ('moneyline', 'spread', 'total') then
+        return jsonb_build_object('error', 'Parlays can only use game lines.');
+      end if;
+      if gid = any (used) then
+        return jsonb_build_object('error', 'Only one leg from each matchup.');
+      end if;
+      used := used || gid;
+      select * into g from games where id = gid;
+      if me in (g.team_a, g.team_b) and ((m in ('moneyline', 'spread') and chosen <> me) or (m = 'total' and chosen = 'under')) then
+        return jsonb_build_object('error', 'You can''t bet against your own team.');
+      end if;
+      prices := prices || (offer ->> 'price')::int;
+      taken := taken || jsonb_build_array(jsonb_build_object(
+        'key', offer ->> 'key', 'market', m, 'gameId', gid, 'pick', chosen,
+        'line', offer -> 'line', 'price', (offer ->> 'price')::int));
+    end loop;
+
+    total_price := book_parlay_price(prices);
+    if total_price is null then
+      return jsonb_build_object('error', 'That parlay pays no more than its best leg. Bet that leg by itself.');
+    end if;
+    if total_price is distinct from (payload ->> 'price')::numeric then
+      return jsonb_build_object('error', 'The lines have changed. Check the new price.');
+    end if;
+
+    stake := (payload ->> 'stake')::numeric;
+    cap := (settings ->> 'maxParlayStake')::int;
+    if stake is null or stake <> trunc(stake) or stake < 1 or stake > cap then
+      return jsonb_build_object('error', format('Bet a whole amount from $1 to $%s.', cap));
+    end if;
+    -- One weekly limit covers every parlay, so it can't be split up.
+    select coalesce(sum(b.stake), 0) into already from book_bets b
+    where b.team_id = me and not b.voided and b.market = 'parlay' and b.week = board.week;
+    if already + stake > cap then
+      return jsonb_build_object('error', format('Parlays are limited to $%s a week. You have $%s left.', cap, greatest(cap - already, 0)));
+    end if;
+    select (settings ->> 'bankroll')::numeric + coalesce(sum(l.paid - (l.bet).stake), 0) into available
+      from book_ledger() l where (l.bet).team_id = me;
+    if stake > available then
+      return jsonb_build_object('error', 'You don''t have enough Wonk Bucks for that.');
+    end if;
+
+    insert into book_bets (team_id, board_id, week, market, game_id, pick, line, price, stake, legs, closes_at)
+    values (me, board.id, board.week, 'parlay', null,
+            (select string_agg(e ->> 'key', ',' order by e ->> 'key') from jsonb_array_elements(taken) e),
+            null, total_price, stake::int, taken, cutoff);
+    return jsonb_build_object('ok', true);
+  end if;
+
   if action = 'bet' then
     -- One bet at a time per person, so two quick taps can't overspend.
     perform 1 from book_accounts where team_id = me for update;
@@ -616,12 +790,16 @@ $$;
 revoke execute on function
   public.book_stamp(), public.book_next_week(), public.book_standings(), public.book_result(public.book_bets),
   public.book_return(int, int), public.book_ledger(), public.book_bet_json(public.book_bets, text, numeric),
-  public.book_post(int, int, numeric, jsonb), public.book_new_session(text), public.book_api(text, jsonb)
+  public.book_post(int, int, numeric, jsonb), public.book_new_session(text), public.book_api(text, jsonb),
+  public.book_game_result(text, text, text, numeric), public.book_decimal(int), public.book_parlay_price(int[]),
+  public.book_settle_price(public.book_bets)
 from public, anon, authenticated;
 
 grant execute on function public.book_api(text, jsonb) to service_role;
 grant execute on function
   public.book_stamp(), public.book_next_week(), public.book_standings(), public.book_result(public.book_bets),
   public.book_return(int, int), public.book_ledger(), public.book_bet_json(public.book_bets, text, numeric),
-  public.book_post(int, int, numeric, jsonb), public.book_new_session(text)
+  public.book_post(int, int, numeric, jsonb), public.book_new_session(text),
+  public.book_game_result(text, text, text, numeric), public.book_decimal(int), public.book_parlay_price(int[]),
+  public.book_settle_price(public.book_bets)
 to service_role;

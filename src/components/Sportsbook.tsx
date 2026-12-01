@@ -3,19 +3,21 @@
 import { useMemo, useState } from 'react';
 import { useBook } from '../hooks/useBook';
 import { blockedReason, buildBoard, type BoardLine } from '../lib/book';
+import { PARLAY } from '../lib/odds';
 import type { GameModel, SimulationResult, TeamRecord } from '../lib/simulator';
 import type { Game, TeamInfo } from '../lib/types';
 import { CommissionerTools, Wallet } from './book/Account';
 import { BetSlip } from './book/BetSlip';
 import { FuturesBoard, GameLinesBoard, PropsBoard } from './book/Markets';
 import { easternTime, type Counter } from './book/parts';
+import { ParlaySlip } from './book/ParlaySlip';
 import { Leaders, MyBets } from './book/Records';
 import { Heading, Section, Segmented, type TeamLookup } from './ui';
 
 type View = 'games' | 'props' | 'futures' | 'mine' | 'leaders';
 
 /** Used only for the read-only preview when betting isn't set up. */
-const PREVIEW_SETTINGS = { commissioner: '', bankroll: 1000, maxStake: 250, maxPropStake: 100 };
+const PREVIEW_SETTINGS = { commissioner: '', bankroll: 1000, maxStake: 250, maxPropStake: 100, maxParlayStake: 100 };
 
 export function Sportsbook({
   games,
@@ -43,6 +45,8 @@ export function Sportsbook({
   const [view, setView] = useState<View>('games');
   const [slip, setSlip] = useState<{ key: string; boardId: number; price: number } | null>(null);
   const [signingIn, setSigningIn] = useState(false);
+  const [parlaying, setParlaying] = useState(false);
+  const [legs, setLegs] = useState<Array<{ key: string; price: number }>>([]);
 
   // The week this page would price, from its own copy of the scores.
   const localWeek = useMemo(() => {
@@ -63,16 +67,52 @@ export function Sportsbook({
   const me = state?.me?.teamId ?? null;
   const weekGames = useMemo(() => games.filter((g) => g.week === week), [games, week]);
 
+  const blocked = (line: BoardLine) => (me && week !== null ? blockedReason(line, me, week, games) : null);
+  // Parlays are built from the game lines only.
+  const building = parlaying && view === 'games' && posted?.open === true;
+  // Legs from this board, with today's prices.
+  const parlayLegs = posted?.open
+    ? legs.flatMap((leg) => {
+        const line = posted.lines.find((l) => l.key === leg.key);
+        return line ? [{ line, seenPrice: leg.price }] : [];
+      })
+    : [];
+
+  const toggleLeg = (line: BoardLine) => {
+    const kept = parlayLegs.map((leg) => ({ key: leg.line.key, price: leg.seenPrice }));
+    if (kept.some((leg) => leg.key === line.key)) {
+      setLegs(kept.filter((leg) => leg.key !== line.key));
+      return;
+    }
+    const reason = blocked(line);
+    if (reason) {
+      onToast(reason);
+      return;
+    }
+    // One leg per matchup, so a second tap in the same game swaps it.
+    const others = kept.filter((leg) => posted?.lines.find((l) => l.key === leg.key)?.gameId !== line.gameId);
+    if (others.length >= PARLAY.maxLegs) {
+      onToast(`Parlays stop at ${PARLAY.maxLegs} legs. Remove one first.`);
+      return;
+    }
+    setLegs([...others, { key: line.key, price: line.price }]);
+  };
+
   const counter: Counter = {
     open: posted !== null && posted.open,
-    selected: slip?.key ?? null,
-    blocked: (line) => (me && week !== null ? blockedReason(line, me, week, games) : null),
-    pick: (line) =>
-      setSlip((current) =>
-        current?.key === line.key || !posted ? null : { key: line.key, boardId: posted.id, price: line.price },
-      ),
+    selected: (key) => (building ? parlayLegs.some((leg) => leg.line.key === key) : slip?.key === key),
+    blocked,
+    pick: (line) => {
+      if (building) toggleLeg(line);
+      else {
+        setSlip((current) =>
+          current?.key === line.key || !posted ? null : { key: line.key, boardId: posted.id, price: line.price },
+        );
+      }
+    },
   };
-  const slipLine = slip && posted?.open ? posted.lines.find((l) => l.key === slip.key) : undefined;
+  const slipLine = !building && slip && posted?.open ? posted.lines.find((l) => l.key === slip.key) : undefined;
+  const showParlaySlip = building && parlayLegs.length > 0;
 
   const post = async () => {
     if (!localBoard || localWeek === null) return { error: 'Prices aren’t ready yet.' };
@@ -125,7 +165,7 @@ export function Sportsbook({
   };
 
   return (
-    <div className={`mx-auto max-w-2xl space-y-4 ${slipLine ? 'pb-64' : ''}`}>
+    <div className={`mx-auto max-w-2xl space-y-4 ${showParlaySlip ? 'pb-[26rem]' : slipLine ? 'pb-64' : ''}`}>
       <Section>
         <Heading title="Wonk Sportsbook" hint="Play money only. Your picks on other pages don’t move these prices." />
         {state && (
@@ -136,6 +176,7 @@ export function Sportsbook({
             act={act}
             signOut={() => {
               setSlip(null);
+              setLegs([]);
               setSigningIn(false);
               void signOut();
             }}
@@ -191,6 +232,28 @@ export function Sportsbook({
         ]}
       />
 
+      {view === 'games' && posted?.open && (
+        <div className="space-y-2">
+          <Segmented
+            label="Bet type"
+            value={parlaying ? 'parlay' : 'single'}
+            onChange={(next) => {
+              setSlip(null);
+              setParlaying(next === 'parlay');
+            }}
+            compact
+            options={[
+              { value: 'single', label: 'Single bets' },
+              { value: 'parlay', label: 'Parlay' },
+            ]}
+          />
+          {parlaying && (
+            <p className="text-sm text-muted">
+              Tap {PARLAY.minLegs} or {PARLAY.maxLegs} prices from different matchups. Every leg has to win.
+            </p>
+          )}
+        </div>
+      )}
       {(view === 'games' || view === 'props' || view === 'futures') && board()}
       {view === 'mine' &&
         (state ? <MyBets state={state} games={games} teams={teams} /> : <p className="text-sm">No bets to show.</p>)}
@@ -207,7 +270,12 @@ export function Sportsbook({
             Limit of ${settings.maxStake} on each game or champion pick, and ${settings.maxPropStake} on each prop or
             other future or special.
           </li>
-          <li>Single bets only. A bet keeps the price it was placed at and can’t be cancelled.</li>
+          <li>
+            Parlays: {PARLAY.minLegs} or {PARLAY.maxLegs} game lines from different matchups in the same week. No props
+            or futures. ${settings.maxParlayStake} a week on parlays in total.
+          </li>
+          <li>If a parlay leg is refunded, the legs left are priced again.</li>
+          <li>A bet keeps the price it was placed at and can’t be cancelled.</li>
           <li>Betting closes at the week’s first NFL kickoff, or sooner if a score changes.</li>
           <li>No betting against your own team, including the under in your game.</li>
           <li>No futures that back the team you’re playing that week.</li>
@@ -221,17 +289,36 @@ export function Sportsbook({
       <details className="border-t border-line pt-2">
         <summary className="min-h-10 py-2 text-sm font-semibold text-muted">How the odds work</summary>
         <ul className="list-disc space-y-1 pl-5 text-sm text-muted">
-          <li>Only real scores from this season are used. No Yahoo projections.</li>
-          <li>Each team’s strength is its scoring average, pulled partway toward the league average.</li>
-          <li>Tested on Weeks 4–12: favorites won 37 of 54 games. The model expected about 35.</li>
-          <li>It can’t see injuries, byes, trades or lineup changes.</li>
-          <li>Spreads and totals are −120 on both sides, and moneylines carry the same edge. Props and futures carry a much bigger one.</li>
-          <li>An even yes-or-no prop is −165 on each side.</li>
-          <li>Props, specials and most futures are harder to price: bigger edge, lower limit.</li>
+          <li>Prices use each team’s season scoring and its current roster. No Yahoo projections.</li>
+          <li>Roster news after the last update isn’t counted.</li>
+          <li>The house edge is built into every price. It’s smallest near 50/50 and biggest on long shots.</li>
+          <li>Spreads and totals are −120 on both sides. An even moneyline is too.</li>
+          <li>Props and futures carry a much bigger edge. An even yes-or-no prop is −170 on each side.</li>
+          <li>Parlays pay much less than their legs multiplied together.</li>
           <li>Record-score props lean on how often big scores have really happened.</li>
-          <li>The longest champion price is +4,900. Other props stop at about +1,900.</li>
+          <li>Nothing pays longer than +2,500.</li>
         </ul>
       </details>
+
+      {showParlaySlip && state && posted && week !== null && (
+        <ParlaySlip
+          legs={parlayLegs}
+          week={posted.week}
+          games={games}
+          teams={teams}
+          teamList={teamList}
+          state={state}
+          blocked={parlayLegs.map((leg) => blocked(leg.line)).find((reason) => reason !== null) ?? null}
+          act={act}
+          onRemove={(key) => setLegs(parlayLegs.filter((l) => l.line.key !== key).map((l) => ({ key: l.line.key, price: l.seenPrice })))}
+          onAccept={() => setLegs(parlayLegs.map((l) => ({ key: l.line.key, price: l.line.price })))}
+          onClear={() => setLegs([])}
+          onPlaced={() => {
+            setLegs([]);
+            onToast('Parlay placed. It’s in My Bets.');
+          }}
+        />
+      )}
 
       {slip && slipLine && state && posted && (
         <BetSlip

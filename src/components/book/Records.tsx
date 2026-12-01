@@ -22,6 +22,25 @@ function Slip({ bet, games, teams, who }: { bet: Bet; games: readonly Game[]; te
         {who && <p className="text-xs font-bold text-accent">{who}</p>}
         <p className="text-sm font-bold leading-tight">{title}</p>
         <p className="text-xs text-muted">{detail}</p>
+        {bet.legs && (
+          <ul className="my-1 space-y-1 border-l-2 border-line pl-2">
+            {bet.legs.map((leg) => {
+              const text = describeBet(leg, bet.week, games, (id) => teams[id].name);
+              return (
+                <li key={leg.gameId} className="text-xs">
+                  <span className="font-semibold">{text.title}</span>{' '}
+                  <span className="tabular-nums text-muted">{formatPrice(leg.price)}</span>
+                  {leg.result !== 'open' && (
+                    <span className={leg.result === 'won' ? 'text-in' : leg.result === 'lost' ? 'text-bad' : 'text-muted'}>
+                      {' '}
+                      {leg.result === 'void' ? 'refunded' : leg.result}
+                    </span>
+                  )}
+                </li>
+              );
+            })}
+          </ul>
+        )}
         <p className="text-xs tabular-nums text-muted">
           {bucks(bet.stake)} at {formatPrice(bet.price)} · {outcome}
         </p>

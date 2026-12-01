@@ -24,7 +24,7 @@ export const easternTime = (iso: string): string =>
 export interface Counter {
   /** False when nothing can be bet: closed, or just a preview. */
   open: boolean;
-  selected: string | null;
+  selected: (key: string) => boolean;
   blocked: (line: BoardLine) => string | null;
   pick: (line: BoardLine) => void;
 }
@@ -55,7 +55,7 @@ export function PriceButton({
       </span>
     );
   }
-  const selected = counter.selected === line.key;
+  const selected = counter.selected(line.key);
   const blocked = counter.open && counter.blocked(line) !== null;
   const tone = !counter.open
     ? 'bg-card text-muted'

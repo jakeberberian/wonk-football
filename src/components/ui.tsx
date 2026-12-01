@@ -35,8 +35,11 @@ export function Heading({ title, hint, action }: { title: string; hint?: ReactNo
 const PILLS: Record<SeedStatus, [string, string]> = {
   bye: ['Bye', 'bg-bye-soft text-bye'],
   in: ['In', 'bg-in-soft text-in'],
-  out: ['Out', 'bg-out-soft text-out'],
+  out: ['Out', 'bg-bad-soft text-bad'],
 };
+
+/** Green for likely, red for unlikely, plain in between. */
+export const oddsTone = (p: number): string => (p >= 0.7 ? 'text-in' : p <= 0.3 ? 'text-bad' : '');
 
 export function StatusPill({ status }: { status: SeedStatus }) {
   const [label, tone] = PILLS[status];

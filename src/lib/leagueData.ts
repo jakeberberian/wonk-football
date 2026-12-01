@@ -6,7 +6,7 @@
  */
 import { SAMPLE_LEAGUE } from '../data/sampleLeague';
 import { validateLeague } from './season';
-import type { Game, LeagueData, TeamInfo } from './types';
+import type { Game, LeagueData, TeamInfo, Trade, TradeSide, TradedPlayer } from './types';
 
 /** How often the live site checks for new scores, in seconds. */
 export const REFRESH_SECONDS = 60;
@@ -34,14 +34,49 @@ function isGame(value: unknown): value is Game {
   );
 }
 
+function isTradedPlayer(value: unknown): value is TradedPlayer {
+  return (
+    isObject(value) &&
+    isText(value.name) &&
+    isText(value.pos) &&
+    (value.ppg === null || Number.isFinite(value.ppg)) &&
+    Number.isFinite(value.sinceGames) &&
+    Number.isFinite(value.sincePoints)
+  );
+}
+
+/** A side is graded only when every part of the grade is present and sound. */
+export function isGraded(side: TradeSide): boolean {
+  const edge = side.edge;
+  return (
+    isText(side.grade) &&
+    isObject(edge) &&
+    [edge.players, edge.picks, edge.total].every((n) => Number.isFinite(n)) &&
+    Array.isArray(side.players) &&
+    side.players.every(isTradedPlayer)
+  );
+}
+
+function isTrade(value: unknown): value is Trade {
+  return (
+    isObject(value) &&
+    isText(value.id) &&
+    isText(value.date) &&
+    (value.status === 'completed' || value.status === 'vetoed') &&
+    Array.isArray(value.sides) &&
+    value.sides.every((s) => isObject(s) && isText(s.teamId) && Array.isArray(s.receives) && s.receives.every(isText))
+  );
+}
+
 /** Throws with a plain explanation when the data can't be trusted. */
 export function parseLeague(value: unknown): LeagueData {
   if (!isObject(value)) throw new Error('League data is not an object.');
-  const { updatedLabel, teams, games } = value;
+  const { updatedLabel, teams, games, trades } = value;
   if (!Array.isArray(teams) || teams.length !== 12 || !teams.every(isTeam)) {
     throw new Error('League data needs exactly 12 well-formed teams.');
   }
   if (!Array.isArray(games) || !games.every(isGame)) throw new Error('League data has a malformed game.');
+  if (!Array.isArray(trades) || !trades.every(isTrade)) throw new Error('League data has a malformed trade.');
   // Database nulls mean "not set".
   const cleaned = games.map((g) => {
     const copy: Game = { ...g };
@@ -59,6 +94,7 @@ export function parseLeague(value: unknown): LeagueData {
     updatedLabel: isText(updatedLabel) ? updatedLabel : '',
     teams,
     games: cleaned,
+    trades,
     isSample: false,
   };
 }

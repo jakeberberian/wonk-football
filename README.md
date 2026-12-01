@@ -4,7 +4,7 @@ Pick the remaining games and see the standings, your path to the playoffs, the
 brackets and just-for-fun betting lines for our 12-team league. Built with Next.js
 (App Router), TypeScript and Tailwind CSS.
 
-Team names, manager names and scores live in a Supabase database, **not in
+Team names, manager names, scores and trades live in a Supabase database, **not in
 this repo**. The repo only ships a made-up sample league.
 
 ## How data gets to the site
@@ -27,6 +27,7 @@ Edit rows in the Supabase Table Editor.
 | During a week | `games` | `status` = `live`, `score_a`, `score_b`, `done_a`, `done_b` |
 | Week is over | `games` | `status` = `final` and the final scores |
 | Each update | `league_info` | `updated_label`, for example `"Week 13, Friday"` (keep the quotes) |
+| After a trade | `trades` | Add a row, then rerun the trade grades |
 
 `done_a` and `done_b` are how many of each side's 10 starters have finished
 playing (0 to 10). A score alone can't say how much of a lineup is left.
@@ -48,6 +49,32 @@ the bracket. A slot is the bracket (`playoff` or `consolation`), a dash, then:
 
 The consolation bracket seeds 7th to 12th the same way. Its `fifth` game is the
 11th place game, and its `final` decides the consolation winner.
+
+## Trade grades
+
+`scripts/grade_trades.py` scores every traded player from public NFL box scores
+using this league's scoring, then grades each side.
+
+1. From the [nflverse-data releases](https://github.com/nflverse/nflverse-data/releases),
+   download `stats_player_week_<season>.csv`, the same file for last season, and
+   `games.csv` into one folder.
+2. Save the `trades` table as `trades.local.json` (files named `*.local.*` stay
+   out of Git).
+3. Run `python3 scripts/grade_trades.py trades.local.json <folder> 2026 graded.local.json`.
+4. Run the `graded.local.sql` it writes against the database.
+
+A player's rating weights recent games (6-game half-life) and leans on last
+season and the position's free-replacement level (worth 4 games). Those settings
+were chosen on 2025 data, where they predicted the next game only slightly better
+than a plain season average. The draft pick values and the letter cutoffs are
+judgment calls, set at the top of the script.
+
+## Betting odds
+
+The Odds screen takes no bets. Prices include a large house edge: 113% on two-way
+game lines (an even line is -130 / -130) and at least 140% on championship odds,
+capped at +10,000. A market comes down when a side is above 97% implied, and game
+prices close once a game is marked live.
 
 ## Run locally
 
@@ -76,8 +103,8 @@ With no settings you get the sample league. To use the real one, put
   yet. A picked game uses the expected scores given that result.
 - **Clinched and eliminated** badges check every remaining win/loss combination.
 - **Brackets** work out all paths exactly for the seeds on screen.
-- **Betting lines** are for fun. They don't know about injuries, byes or lineup
-  changes. A toggle shows fair odds without the pretend house edge.
+- **Betting lines** don't know about injuries, byes, trades or lineup changes.
+  See Betting odds below.
 
 Walk-forward check on weeks 4 to 12 of this season (54 games): the favorite won
 about 69% of the time and the stated score ranges were well calibrated. That is a

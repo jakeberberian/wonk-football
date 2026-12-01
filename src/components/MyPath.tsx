@@ -3,7 +3,7 @@ import { PAYOUTS, PLAYOFF_SPOTS, PUNISHMENT } from '../lib/rules';
 import type { PathAnalysis, PathBucket, StandingRow, Standings, TiebreakOutlook } from '../lib/scenario';
 import { rootingGuide, type ClinchInfo, type SimulationResult } from '../lib/simulator';
 import type { Game, Side, TeamInfo } from '../lib/types';
-import { Heading, Section, TeamSelect, type TeamLookup } from './ui';
+import { Heading, oddsTone, Section, TeamSelect, type TeamLookup } from './ui';
 
 const sideTeam = (game: Game, side: Side) => (side === 'A' ? game.teamAId : game.teamBId);
 const otherTeam = (game: Game, side: Side) => (side === 'A' ? game.teamBId : game.teamAId);
@@ -110,10 +110,10 @@ export function MyPath({
 
       <Section className="text-center">
         {headline ? (
-          <p className="text-2xl font-extrabold">{headline}</p>
+          <p className={`text-2xl font-extrabold ${headline.startsWith('You') ? 'text-in' : 'text-bad'}`}>{headline}</p>
         ) : (
           <>
-            <p className="text-7xl font-extrabold tracking-tight tabular-nums text-accent">{odds ? formatOdds(odds.playoff) : '…'}</p>
+            <p className={`text-7xl font-extrabold tracking-tight tabular-nums ${odds ? oddsTone(odds.playoff) || 'text-accent' : ''}`}>{odds ? formatOdds(odds.playoff) : '…'}</p>
             <p className="mt-1 text-base font-semibold">chance to make the playoffs</p>
           </>
         )}
@@ -154,7 +154,11 @@ export function MyPath({
                     <p className="text-sm font-bold">{bucketLabel(bucket.results, opponents)}</p>
                     <p className="text-sm text-muted">{bucketMeaning(bucket)}</p>
                   </div>
-                  <p className="shrink-0 text-xl font-extrabold tabular-nums">
+                  <p
+                    className={`shrink-0 text-xl font-extrabold tabular-nums ${
+                      impossible ? 'text-bad' : certain ? 'text-in' : path && path.samples ? oddsTone(path.playoff) : ''
+                    }`}
+                  >
                     {impossible ? '0%' : certain ? '100%' : path && path.samples ? formatOdds(path.playoff) : '…'}
                   </p>
                 </li>
@@ -260,14 +264,14 @@ export function MyPath({
           <Heading title="Tiebreaker check" hint="Total points settle tied records." />
           <p className="text-sm">
             {ahead.length === 0 ? (
-              <>You have more points than every team that could finish with your record.</>
+              <span className="text-in">You have more points than every team that could finish with your record.</span>
             ) : (
               <>
                 <b>
                   {ahead.length} of {outlook.rivals.length}
                 </b>{' '}
                 teams that could finish with your record have more points than you. The closest is{' '}
-                <b>{teams[ahead[0].teamId].name}</b>, {formatPoints(ahead[0].lead)} ahead.
+                <b>{teams[ahead[0].teamId].name}</b>, <b className="text-bad">{formatPoints(ahead[0].lead)} ahead</b>.
               </>
             )}
           </p>

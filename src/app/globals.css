@@ -14,7 +14,9 @@
   --color-muted: #9ba6b9;
   --color-faint: #7d889c;
 
-  /* Status only: in, out, bye. */
+  /* Color with a meaning: in / lucky / won, out / unlucky / lost, and bye. */
+  --color-bad: #ff8f8f;
+  --color-bad-soft: #3a1b22;
   --color-in: #6fe0a6;
   --color-in-soft: #12301f;
   --color-bye: #f5c862;

@@ -61,5 +61,30 @@ export const SAMPLE_LEAGUE: LeagueData = {
   updatedLabel: 'Through Week 12',
   teams,
   games: schedule(),
+  trades: [
+    {
+      id: 'sample-1',
+      date: '2026-11-12',
+      status: 'completed',
+      sides: [
+        {
+          teamId: 't01',
+          receives: ['Sample Running Back'],
+          grade: 'B+',
+          edge: { players: 1.8, picks: -0.5, total: 1.3 },
+          players: [{ name: 'Sample Running Back', pos: 'RB', ppg: 13.2, sinceGames: 2, sincePoints: 29.4 }],
+          throughWeek: 12,
+        },
+        {
+          teamId: 't02',
+          receives: ['Sample Receiver', 'Round 9 pick'],
+          grade: 'B-',
+          edge: { players: -1.8, picks: 0.5, total: -1.3 },
+          players: [{ name: 'Sample Receiver', pos: 'WR', ppg: 11.1, sinceGames: 2, sincePoints: 18.6 }],
+          throughWeek: 12,
+        },
+      ],
+    },
+  ],
   isSample: true,
 };

@@ -9,5 +9,6 @@ next-env.d.ts
 _to_delete/
 # League data stays in the database, never in Git.
 *.local.json
+*.local.sql
 seed*.sql
 supabase/.temp/

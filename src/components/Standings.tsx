@@ -3,7 +3,7 @@ import { formatOdds, formatPoints, formatRecord, formatWhole } from '../lib/form
 import type { StandingRow, Standings as Table } from '../lib/scenario';
 import { BYE_SPOTS, PLAYOFF_SPOTS } from '../lib/rules';
 import type { ClinchInfo, SimulationResult } from '../lib/simulator';
-import { Heading, Section, StatusPill, type TeamLookup } from './ui';
+import { Heading, oddsTone, Section, StatusPill, type TeamLookup } from './ui';
 
 const COLUMNS = 'grid grid-cols-[1.75rem_minmax(0,1fr)_4.25rem_3.25rem] items-center gap-x-2';
 
@@ -76,7 +76,7 @@ export function Standings({
                     {row.rank}
                     {row.move !== 0 && (
                       <span
-                        className={`block text-[10px] leading-none ${row.move > 0 ? 'text-in' : 'text-muted'}`}
+                        className={`block text-[10px] leading-none ${row.move > 0 ? 'text-in' : 'text-bad'}`}
                         aria-label={`${row.move > 0 ? 'up' : 'down'} ${Math.abs(row.move)}`}
                       >
                         {row.move > 0 ? '▲' : '▼'}
@@ -100,7 +100,9 @@ export function Standings({
                     {row.status ? (
                       <StatusPill status={row.status} />
                     ) : sim ? (
-                      formatOdds(sim.teams[row.teamId].playoff, c.playoffClinched, c.eliminated)
+                      <span className={oddsTone(sim.teams[row.teamId].playoff)}>
+                        {formatOdds(sim.teams[row.teamId].playoff, c.playoffClinched, c.eliminated)}
+                      </span>
                     ) : (
                       <span className="text-faint">…</span>
                     )}

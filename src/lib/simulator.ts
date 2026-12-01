@@ -6,7 +6,6 @@
  *   C. Deterministic clinch / elimination engine (exhaustive over W/L outcomes)
  */
 import { officialSlotProb, playBracket, BRACKET_IDS, type OfficialSlots } from './bracketShape';
-import { createMarketTally, type MarketResult } from './markets';
 import { BYE_SPOTS, PAYOUTS, PLAYOFF_SPOTS, STARTERS } from './rules';
 import type { BaselineTeam, Game, Side } from './types';
 
@@ -379,8 +378,6 @@ export interface SimulationResult {
   teams: Record<string, TeamOdds>;
   games: GameSamples[];
   ownPaths: Record<string, OwnPath[]>;
-  /** Tallies behind the weekly and season prop markets. */
-  markets: MarketResult;
 }
 
 export interface SimulationOptions {
@@ -463,13 +460,6 @@ export function simulateSeason(
   const playoffRng = new Rng(seed, 'playoffs');
   const hasOfficial = Object.keys(official).length > 0;
 
-  const tally = createMarketTally(
-    teams.map((t) => t.id),
-    schedule,
-    games.map((g) => ({ a: g.a, b: g.b })),
-  );
-  const totalsA = new Float64Array(gameCount);
-  const totalsB = new Float64Array(gameCount);
 
   for (let it = 0; it < iterations; it++) {
     halfWins.set(baseHalfWins);
@@ -521,8 +511,6 @@ export function simulateSeason(
         }
       }
 
-      totalsA[k] = totalA;
-      totalsB[k] = totalB;
       pf[game.a] += totalA;
       pf[game.b] += totalB;
       if (totalA > totalB) {
@@ -555,12 +543,7 @@ export function simulateSeason(
       seedCounts[t * n + r] += 1;
     }
 
-    tally.season(order, halfWins, pf);
-    tally.weeks(totalsA, totalsB);
-
     // Championship and consolation brackets. Positions are seeds (0 = #1 seed).
-    let winnerPosition = 0;
-    let runnerUpPosition = 0;
     BRACKET_IDS.forEach((bracket, b) => {
       playBracket(
         b * PLAYOFF_SPOTS,
@@ -573,12 +556,9 @@ export function simulateSeason(
         },
         (position, place) => {
           placeCounts[order[position] * n + place] += 1;
-          if (place === 0) winnerPosition = position;
-          else if (place === 1) runnerUpPosition = position;
         },
       );
     });
-    tally.title(order, winnerPosition, runnerUpPosition);
 
     for (let i = 0; i < n; i++) {
       const list = ownGames[i];
@@ -655,7 +635,7 @@ export function simulateSeason(
     };
   });
 
-  return { iterations, teams: teamOdds, games: gameSamples, ownPaths, markets: tally.result(iterations) };
+  return { iterations, teams: teamOdds, games: gameSamples, ownPaths };
 }
 
 export interface RootingRow {

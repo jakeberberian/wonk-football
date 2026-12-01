@@ -24,11 +24,43 @@ export interface Game {
   slot?: string;
 }
 
+/** A player who changed teams, scored from public box scores with league rules. */
+export interface TradedPlayer {
+  name: string;
+  pos: string;
+  /** Points a game this season, or null with no stats yet. */
+  ppg: number | null;
+  sinceGames: number;
+  sincePoints: number;
+  /** Short caveat, such as missed games. */
+  note?: string;
+}
+
+export interface TradeSide {
+  teamId: string;
+  receives: string[];
+  /** The rest is filled in by scripts/grade_trades.py. */
+  grade?: string;
+  /** This side's advantage, in points a week over free replacements. */
+  edge?: { players: number; picks: number; total: number };
+  players?: TradedPlayer[];
+  throughWeek?: number;
+}
+
+export interface Trade {
+  id: string;
+  /** ISO date, e.g. "2026-11-21". */
+  date: string;
+  status: 'completed' | 'vetoed';
+  sides: TradeSide[];
+}
+
 export interface LeagueData {
   /** Short note such as "Through Week 12". */
   updatedLabel: string;
   teams: TeamInfo[];
   games: Game[];
+  trades: Trade[];
   /** True when the app is showing the made-up demo league. */
   isSample: boolean;
 }

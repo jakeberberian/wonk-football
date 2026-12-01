@@ -1,34 +1,47 @@
 /**
- * Turns model probabilities into sportsbook-style prices. For fun only: nothing
- * here takes bets.
+ * Turns model probabilities into sportsbook-style prices, shaded in the house's
+ * favour. Nothing here takes bets.
+ *
+ * Why the edge is big: a walk-forward test on Weeks 4-12 showed game prices are
+ * about right on average, but a team's strength is only known to within several
+ * points, and league members know about injuries, byes and lineups that the
+ * model can't see. At -110 about 2 points of extra knowledge beats the price;
+ * at -130 it takes about 5.5.
  */
 import { normalCdf, type GameModel } from './simulator';
 
-/** A two-way market priced at -110 / -110 adds up to about 104.8%. */
-export const GAME_OVERROUND = 1.0476;
-/** Extra margin on long lists such as championship odds. */
-export const OUTRIGHT_OVERROUND = 1.15;
+/** Two-way game markets: an even line is -130 / -130, adding up to 113%. */
+export const GAME_OVERROUND = 1.13;
+/** Championship odds can't be tested on one season, so the edge is much bigger. */
+export const OUTRIGHT_OVERROUND = 1.4;
+/** Every championship price is shaded by at least this much probability. */
+export const OUTRIGHT_MIN_MARGIN = 0.0099;
 
-const MAX_PRICE = 50_000;
-const MIN_PRICE = -50_000;
+export const LONGEST_PRICE = 10_000;
+/** If a side is more likely than this after the edge, the market comes down. */
+export const MAX_IMPLIED = 0.97;
 
-/** Adds the house edge to a fair probability. */
-export function withHold(p: number, overround: number): number {
-  return Math.min(0.998, p * overround);
-}
+/** Implied probability of one side of a two-way market, with half the edge added. */
+export const gameImplied = (p: number): number => p + (GAME_OVERROUND - 1) / 2;
 
+/** Implied probability of a championship price. */
+export const outrightImplied = (p: number): number => Math.max(p * OUTRIGHT_OVERROUND, p + OUTRIGHT_MIN_MARGIN);
+
+/** Rounds toward a shorter price, so rounding never gives away the edge. */
 function roundPrice(value: number): number {
   const size = Math.abs(value);
   const step = size < 200 ? 5 : size < 500 ? 10 : size < 1000 ? 25 : size < 5000 ? 100 : 500;
-  return Math.sign(value) * Math.round(size / step) * step;
+  const steps = size / step;
+  // Plus prices round down, minus prices round up. The nudge absorbs float error.
+  return value > 0 ? Math.floor(steps + 1e-6) * step : -Math.ceil(steps - 1e-6) * step;
 }
 
 /** American odds for an implied probability strictly between 0 and 1. */
 export function americanOdds(p: number): number {
-  if (p <= 0) return MAX_PRICE;
-  if (p >= 1) return MIN_PRICE;
+  if (p <= 0) return LONGEST_PRICE;
+  if (p >= 1) return -LONGEST_PRICE;
   const raw = p >= 0.5 ? (-100 * p) / (1 - p) : (100 * (1 - p)) / p;
-  const price = Math.min(MAX_PRICE, Math.max(MIN_PRICE, roundPrice(raw)));
+  const price = Math.min(LONGEST_PRICE, Math.max(-LONGEST_PRICE, roundPrice(raw)));
   // -100 and +100 are the same bet. Books show +100.
   return price === -100 ? 100 : price;
 }
@@ -37,10 +50,8 @@ export function formatPrice(price: number): string {
   return price > 0 ? `+${price.toLocaleString('en-US')}` : `−${Math.abs(price).toLocaleString('en-US')}`;
 }
 
-/** Price text for a fair probability, optionally with the house edge. */
-export function priceText(p: number, hold: boolean, overround = GAME_OVERROUND): string {
-  return formatPrice(americanOdds(hold ? withHold(p, overround) : p));
-}
+/** Price text for an implied probability, house edge already included. */
+export const priceText = (implied: number): string => formatPrice(americanOdds(implied));
 
 /** Nearest half point, so a line can never push. */
 export function halfPoint(value: number): number {

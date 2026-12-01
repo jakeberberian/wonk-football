@@ -293,7 +293,7 @@ export function Brackets({
           {week === '17' && announcement}
         </div>
         {mileLoser && (
-          <p className="mt-4 rounded-lg bg-out-soft px-3 py-2 text-sm">
+          <p className="mt-4 rounded-lg bg-bad-soft px-3 py-2 text-sm text-bad">
             <b>{teams[mileLoser].name}</b> does the {PUNISHMENT.toLowerCase()}.
           </p>
         )}

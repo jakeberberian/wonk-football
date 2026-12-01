@@ -6,9 +6,10 @@ import { highlights, luckTable } from '../lib/history';
 import { ENTRY_FEE, PAYOUTS, PUNISHMENT, TEAM_COUNT } from '../lib/rules';
 import type { ClinchInfo, SimulationResult } from '../lib/simulator';
 import type { Game, LeagueData } from '../lib/types';
+import { Trades } from './Trades';
 import { Heading, Section, Segmented, Versus, type TeamLookup } from './ui';
 
-type View = 'money' | 'season';
+type View = 'money' | 'season' | 'trades';
 
 function Money({
   sim,
@@ -46,7 +47,7 @@ function Money({
         </p>
       </Section>
       <Section className="border-t border-line pt-6">
-        <Heading title="Money outlook" hint="Average winnings across every simulated finish." />
+        <Heading title="Money outlook" hint={`Average winnings across every simulated finish. Green beats the $${ENTRY_FEE} entry, red doesn’t.`} />
         <table className="w-full table-fixed text-sm [&_tr>*:first-child]:pl-2 [&_tr>*:last-child]:pr-2">
           <thead>
             <tr className="border-b border-line text-left text-xs text-muted">
@@ -59,7 +60,11 @@ function Money({
             {rows.map(([id, odds]) => (
               <tr key={id} className={`border-t border-line ${id === myTeamId ? 'bg-accent-soft' : ''}`}>
                 <td className="py-2 pr-2 font-semibold">{teams[id].name}</td>
-                <td className="py-2 text-right font-bold tabular-nums">{formatMoney(odds.expectedPayout)}</td>
+                <td
+                  className={`py-2 text-right font-bold tabular-nums ${odds.expectedPayout >= ENTRY_FEE ? 'text-in' : 'text-bad'}`}
+                >
+                  {formatMoney(odds.expectedPayout)}
+                </td>
                 <td className="py-2 text-right tabular-nums text-muted">
                   {formatOdds(odds.lastPlace, false, clinch[id].playoffClinched)}
                 </td>
@@ -90,7 +95,7 @@ function Season({ data, teams, myTeamId }: { data: LeagueData; teams: TeamLookup
       <Section>
         <Heading
           title="Who’s been lucky?"
-          hint="“All-play” is your record if you played all 11 other teams every week. Luck is wins above what that earns."
+          hint="“All-play” is your record if you played all 11 other teams every week. Luck is wins above what that earns: green is lucky, red is unlucky."
         />
         <table className="w-full table-fixed text-sm [&_tr>*:first-child]:pl-2 [&_tr>*:last-child]:pr-2">
           <thead>
@@ -110,7 +115,11 @@ function Season({ data, teams, myTeamId }: { data: LeagueData; teams: TeamLookup
                 </td>
                 <td className="py-1.5 text-right tabular-nums">{formatRecord(r.wins, r.losses)}</td>
                 <td className="py-1.5 text-right tabular-nums">{formatRecord(r.allPlayWins, r.allPlayLosses)}</td>
-                <td className="py-1.5 text-right font-bold tabular-nums">
+                <td
+                  className={`py-1.5 text-right font-bold tabular-nums ${
+                    r.luck >= 0.05 ? 'text-in' : r.luck <= -0.05 ? 'text-bad' : ''
+                  }`}
+                >
                   {r.luck > 0 ? '+' : r.luck < 0 ? '−' : ''}
                   {Math.abs(r.luck).toFixed(1)}
                 </td>
@@ -129,7 +138,8 @@ function Season({ data, teams, myTeamId }: { data: LeagueData; teams: TeamLookup
                 {h.label} · Week {h.week}
               </dt>
               <dd className="text-sm">
-                <b>{formatPoints(h.value)}</b> {teams[h.teamId].name}
+                <b className={h.label.startsWith('Lowest') ? 'text-bad' : 'text-in'}>{formatPoints(h.value)}</b>{' '}
+                {teams[h.teamId].name}
               </dd>
             </div>
           ))}
@@ -176,7 +186,7 @@ function Season({ data, teams, myTeamId }: { data: LeagueData; teams: TeamLookup
                         <span className={`line-clamp-3 break-words text-sm leading-tight ${side.won ? 'font-bold' : ''}`}>
                           {teams[side.id].name}
                         </span>
-                        <span className={`mt-1 text-lg tabular-nums ${side.won ? 'font-extrabold' : ''}`}>
+                        <span className={`mt-1 text-lg tabular-nums ${side.won ? 'font-extrabold text-in' : ''}`}>
                           {formatPoints(side.score)}
                         </span>
                       </p>
@@ -214,10 +224,12 @@ export function League({
         options={[
           { value: 'money', label: 'Money' },
           { value: 'season', label: 'Season' },
+          { value: 'trades', label: 'Trades' },
         ]}
       />
       {view === 'money' && <Money sim={sim} clinch={clinch} teams={teams} myTeamId={myTeamId} />}
       {view === 'season' && <Season data={data} teams={teams} myTeamId={myTeamId} />}
+      {view === 'trades' && <Trades trades={data.trades} teams={teams} />}
     </div>
   );
 }

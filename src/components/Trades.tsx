@@ -152,7 +152,6 @@ export function Trades({ trades, teams }: { trades: readonly Trade[]; teams: Tea
           <li>Draft picks count for a full season next year, at half value. The half is a judgment call.</li>
           <li>A B means the sides are within 10 expected points. An A- or better means a win by 25 or more.</li>
           <li>Grades don’t know either roster’s needs or any injury news. The written takes do look at lineups.</li>
-          <li>The commissioner runs this site, so the commissioner’s own trades are graded on a tougher curve. Each says so.</li>
         </ul>
       </details>
     </Section>

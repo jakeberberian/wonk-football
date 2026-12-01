@@ -160,6 +160,83 @@ export function Wallet({
   );
 }
 
+/** The name in the corner of every page: sign in, or see who you are signed in as. */
+export function HeaderAccount({ state, teams, open, onToggle }: { state: BookState | null; teams: TeamLookup; open: boolean; onToggle: () => void }) {
+  const me = state?.me;
+  return (
+    <button
+      type="button"
+      aria-expanded={open}
+      onClick={onToggle}
+      data-account
+      className={`min-h-10 max-w-[9rem] shrink-0 truncate rounded-full px-4 text-sm font-extrabold ${me ? 'bg-raised text-ink' : 'bg-accent text-page'}`}
+    >
+      {me ? teams[me.teamId].manager : 'Sign in'}
+    </button>
+  );
+}
+
+/** Opens under the header: sign in or create a PIN, or sign out. */
+export function AccountPanel({
+  state,
+  unavailable,
+  teams,
+  teamList,
+  act,
+  signOut,
+  onSignedIn,
+  onOpenBook,
+}: {
+  state: BookState | null;
+  unavailable: boolean;
+  teams: TeamLookup;
+  teamList: readonly TeamInfo[];
+  act: Act;
+  signOut: () => void;
+  onSignedIn: (teamId: string) => void;
+  onOpenBook: () => void;
+}) {
+  const me = state?.me;
+  const signIn: Act = async (action, payload) => {
+    const reply = await act(action, payload);
+    if (!reply.error && (action === 'claim' || action === 'login') && typeof payload?.teamId === 'string') {
+      onSignedIn(payload.teamId);
+    }
+    return reply;
+  };
+  return (
+    <div className="rounded-xl bg-card p-3" data-account-panel>
+      {unavailable ? (
+        <p className="text-sm text-muted">Betting isn’t set up here.</p>
+      ) : !state ? (
+        <p className="text-sm text-muted">One moment…</p>
+      ) : me ? (
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <p className="min-w-0 text-sm">
+            <span className="block font-bold">{teams[me.teamId].manager}</span>
+            <span className="block truncate text-muted">
+              {teams[me.teamId].name} · {bucks(me.available)} to bet
+            </span>
+          </p>
+          <div className="flex gap-2">
+            <button type="button" onClick={onOpenBook} className="min-h-10 rounded-full bg-accent px-4 text-sm font-extrabold text-page">
+              Open Sportsbook
+            </button>
+            <button type="button" onClick={signOut} className="min-h-10 rounded-full bg-raised px-4 text-sm font-semibold">
+              Sign out
+            </button>
+          </div>
+        </div>
+      ) : (
+        <div className="space-y-2">
+          <p className="text-sm font-bold">Sign in to the Wonk Sportsbook</p>
+          <SignIn teams={teamList} claimed={state.claimed} act={signIn} />
+        </div>
+      )}
+    </div>
+  );
+}
+
 /** True when the commissioner still has to put up the next week's lines. */
 export function needsLines(state: BookState): boolean {
   const week = state.nextWeek;

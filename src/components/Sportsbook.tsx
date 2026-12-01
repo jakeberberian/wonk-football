@@ -1,12 +1,12 @@
 'use client';
 
 import { useMemo, useState } from 'react';
-import { useBook } from '../hooks/useBook';
+import type { useBook } from '../hooks/useBook';
 import { blockedReason, buildBoard, type BoardLine } from '../lib/book';
 import { PARLAY } from '../lib/odds';
 import type { GameModel, SimulationResult, TeamRecord } from '../lib/simulator';
 import type { Game, TeamInfo } from '../lib/types';
-import { AdminButton, CommissionerTools, needsLines, Wallet } from './book/Account';
+import { AdminButton, CommissionerTools, needsLines, SignIn, Wallet } from './book/Account';
 import { BetSlip } from './book/BetSlip';
 import { FuturesBoard, GameLinesBoard, PropsBoard } from './book/Markets';
 import { easternTime, type Counter } from './book/parts';
@@ -27,6 +27,7 @@ export function Sportsbook({
   teams,
   teamList,
   myTeamId,
+  book,
   onToast,
 }: {
   /** Every game of the season, finals included. */
@@ -39,9 +40,10 @@ export function Sportsbook({
   teams: TeamLookup;
   teamList: readonly TeamInfo[];
   myTeamId: string | null;
+  book: ReturnType<typeof useBook>;
   onToast: (message: string) => void;
 }) {
-  const { state, status, act, signOut } = useBook();
+  const { state, status, act, signOut } = book;
   const [view, setView] = useState<View>('games');
   const [slip, setSlip] = useState<{ key: string; boardId: number; price: number } | null>(null);
   const [signingIn, setSigningIn] = useState(false);
@@ -164,6 +166,20 @@ export function Sportsbook({
       />
     );
   };
+
+  // The lines are for people who have signed in with their PIN.
+  if (state && !state.me) {
+    return (
+      <div className="mx-auto max-w-2xl space-y-4" data-book-gate>
+        <Section>
+          <Heading title="Wonk Sportsbook" hint="Play money only. Sign in with your name and a 4-digit PIN to see the lines." />
+          <div className="rounded-xl bg-card p-3">
+            <SignIn teams={teamList} claimed={state.claimed} act={act} />
+          </div>
+        </Section>
+      </div>
+    );
+  }
 
   return (
     <div className={`mx-auto max-w-2xl space-y-4 ${showParlaySlip ? 'pb-[26rem]' : slipLine ? 'pb-64' : ''}`}>

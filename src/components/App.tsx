@@ -1,6 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useBook } from '../hooks/useBook';
 import { useSimulation } from '../hooks/useSimulation';
 import { buildOfficialSlots, computeBracket, type BracketPicks } from '../lib/bracket';
 import type { BracketId, SlotId } from '../lib/bracketShape';
@@ -17,6 +18,7 @@ import {
   type Picks,
 } from '../lib/simulator';
 import type { LeagueData, Side } from '../lib/types';
+import { AccountPanel, HeaderAccount } from './book/Account';
 import { Brackets } from './Brackets';
 import { League } from './League';
 import { MyPath } from './MyPath';
@@ -64,6 +66,8 @@ export function App({ data, showOdds = false }: { data: LeagueData; showOdds?: b
   const tab = view.tab;
   const tabs = TABS.filter((t) => t.id !== 'odds' || showOdds);
   const show = (change: Partial<ViewState>) => setView((prev) => ({ ...prev, ...change }));
+  const [accountOpen, setAccountOpen] = useState(false);
+  const book = useBook(showOdds && (tab === 'odds' || accountOpen));
   const [picks, setPicks] = useState<Picks>({});
   const [bracketPicks, setBracketPicks] = useState<BracketPicks>({});
   const [myTeamId, setMyTeamId] = useState<string | null>(null);
@@ -243,6 +247,16 @@ export function App({ data, showOdds = false }: { data: LeagueData; showOdds?: b
     window.scrollTo({ top: 0 });
   };
 
+  /** Remembers who this is, so My Path opens on their team. */
+  const rememberTeam = (id: string) => {
+    setMyTeamId(id);
+    try {
+      window.localStorage.setItem(TEAM_KEY, id);
+    } catch {
+      // Not remembered, which is fine.
+    }
+  };
+
   const chooseTeam = (id: string) => {
     setMyTeamId(id);
     show({ pathTeam: id });
@@ -314,6 +328,9 @@ export function App({ data, showOdds = false }: { data: LeagueData; showOdds?: b
             (active) =>
               `min-h-10 rounded-full px-4 text-sm font-semibold ${active ? 'bg-raised text-ink' : 'text-muted hover:text-ink'}`,
           )}
+          {showOdds && book.status !== 'unavailable' && (
+            <HeaderAccount state={book.state} teams={teams} open={accountOpen} onToggle={() => setAccountOpen(!accountOpen)} />
+          )}
           <button
             type="button"
             onClick={() => copyLink(view, 'Link to this screen copied')}
@@ -322,6 +339,30 @@ export function App({ data, showOdds = false }: { data: LeagueData; showOdds?: b
             Share
           </button>
         </div>
+        {accountOpen && (
+          <div className="mx-auto max-w-6xl px-3 pb-3 sm:px-6">
+            <AccountPanel
+              state={book.state}
+              unavailable={book.status === 'unavailable'}
+              teams={teams}
+              teamList={managerList}
+              act={book.act}
+              signOut={() => {
+                setAccountOpen(false);
+                void book.signOut();
+              }}
+              onSignedIn={(id) => {
+                if (!myTeamId) rememberTeam(id);
+                setAccountOpen(false);
+                go('odds');
+              }}
+              onOpenBook={() => {
+                setAccountOpen(false);
+                go('odds');
+              }}
+            />
+          </div>
+        )}
       </header>
 
       <main className="mx-auto max-w-6xl space-y-4 px-4 pb-40 pt-5 sm:px-6 lg:pb-10">
@@ -415,6 +456,7 @@ export function App({ data, showOdds = false }: { data: LeagueData; showOdds?: b
             teams={teams}
             teamList={managerList}
             myTeamId={myTeamId}
+            book={book}
             onToast={showToast}
           />
         )}

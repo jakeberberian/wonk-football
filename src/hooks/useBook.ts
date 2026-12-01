@@ -50,7 +50,7 @@ async function send(action: string, payload: Record<string, unknown>): Promise<u
 }
 
 /** The sportsbook as the server sees it, plus the things a person can do. */
-export function useBook() {
+export function useBook(active = true) {
   const [state, setState] = useState<BookState | null>(null);
   const [status, setStatus] = useState<BookStatus>('loading');
   // undefined until the saved sign-in has been read.
@@ -84,10 +84,15 @@ export function useBook() {
     }
   }, []);
 
+  // Pages that don't use the sportsbook only check in once someone is signed in.
+  const activeRef = useRef(active);
+  activeRef.current = active;
   useEffect(() => {
+    const wanted = () => activeRef.current || currentToken() !== undefined;
+    if (!wanted()) return;
     void refresh();
     const tick = () => {
-      if (document.visibilityState === 'visible') void refresh();
+      if (document.visibilityState === 'visible' && wanted()) void refresh();
     };
     const timer = window.setInterval(tick, REFRESH_MS);
     document.addEventListener('visibilitychange', tick);
@@ -95,7 +100,7 @@ export function useBook() {
       window.clearInterval(timer);
       document.removeEventListener('visibilitychange', tick);
     };
-  }, [refresh]);
+  }, [refresh, active]);
 
   const act = useCallback(
     async (action: string, payload: Record<string, unknown> = {}): Promise<Reply> => {

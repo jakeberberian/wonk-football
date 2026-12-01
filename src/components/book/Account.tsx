@@ -1,11 +1,11 @@
 'use client';
 
-import { useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import type { Reply } from '../../hooks/useBook';
-import type { BookState } from '../../lib/book';
+import type { AdminPerson, BookState } from '../../lib/book';
 import type { TeamInfo } from '../../lib/types';
 import type { TeamLookup } from '../ui';
-import { bucks } from './parts';
+import { bucks, easternTime } from './parts';
 
 export type Act = (action: string, payload?: Record<string, unknown>) => Promise<Reply>;
 
@@ -160,7 +160,144 @@ export function Wallet({
   );
 }
 
-/** Only the commissioner sees this: put up new prices, or free a name. */
+/** True when the commissioner still has to put up the next week's lines. */
+export function needsLines(state: BookState): boolean {
+  const week = state.nextWeek;
+  const beforeCutoff = state.nextClosesAt !== null && new Date(state.now) < new Date(state.nextClosesAt);
+  const current = state.board !== null && !state.board.stale && state.board.week === week;
+  return week !== null && beforeCutoff && !current;
+}
+
+/** The three-line button in the corner of the Sportsbook. Only the commissioner gets it. */
+export function AdminButton({ open, alert, onToggle }: { open: boolean; alert: boolean; onToggle: () => void }) {
+  return (
+    <button
+      type="button"
+      aria-expanded={open}
+      aria-label={alert ? 'Commissioner menu: new lines needed' : 'Commissioner menu'}
+      onClick={onToggle}
+      className="relative flex size-11 shrink-0 items-center justify-center rounded-full bg-raised"
+    >
+      <svg viewBox="0 0 24 24" className="size-5" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
+        {open ? <path d="M6 6l12 12M18 6L6 18" /> : <path d="M4 7h16M4 12h16M4 17h16" />}
+      </svg>
+      {alert && !open && <span aria-hidden className="absolute right-1 top-1 size-3 rounded-full bg-bad" />}
+    </button>
+  );
+}
+
+/** How long ago, in plain words. */
+function ago(iso: string | null, now: number): string {
+  if (!iso) return 'Never';
+  const minutes = Math.max(0, Math.round((now - new Date(iso).getTime()) / 60_000));
+  if (minutes < 2) return 'Just now';
+  if (minutes < 60) return `${minutes} min ago`;
+  const hours = Math.round(minutes / 60);
+  if (hours < 24) return `${hours} hr ago`;
+  const days = Math.round(hours / 24);
+  return `${days} ${days === 1 ? 'day' : 'days'} ago`;
+}
+
+/** Who has made a PIN, who has been here lately, and a way to free a name. */
+function People({ teams, act, me }: { teams: TeamLookup; act: Act; me: string }) {
+  const [people, setPeople] = useState<AdminPerson[] | null>(null);
+  const [error, setError] = useState('');
+  const [confirming, setConfirming] = useState('');
+  const [note, setNote] = useState('');
+  const [now, setNow] = useState(() => Date.now());
+
+  const load = useCallback(async () => {
+    const reply = await act('admin');
+    setNow(Date.now());
+    if (reply.error) setError(reply.error);
+    else {
+      setError('');
+      setPeople(reply.people ?? []);
+    }
+  }, [act]);
+
+  useEffect(() => {
+    void load();
+    const timer = window.setInterval(() => void load(), 30_000);
+    return () => window.clearInterval(timer);
+  }, [load]);
+
+  const reset = async (teamId: string) => {
+    const reply = await act('reset', { teamId });
+    setConfirming('');
+    setNote(reply.error ?? `${teams[teamId].manager} can make a new PIN.`);
+    await load();
+  };
+
+  if (error) return <p className="text-sm font-semibold text-bad">{error}</p>;
+  if (!people) return <p className="text-sm text-muted">Loading…</p>;
+
+  const day = 24 * 60 * 60 * 1000;
+  const claimed = people.filter((p) => p.claimed);
+  const lately = claimed.filter((p) => p.lastSeenAt && now - new Date(p.lastSeenAt).getTime() < day).length;
+  const rows = [...people].sort(
+    (a, b) =>
+      Number(b.claimed) - Number(a.claimed) ||
+      (b.lastSeenAt ?? '').localeCompare(a.lastSeenAt ?? '') ||
+      a.teamId.localeCompare(b.teamId),
+  );
+
+  return (
+    <div>
+      <p className="text-sm text-muted">
+        {claimed.length} of {people.length} have a PIN. {lately} here in the last day.
+      </p>
+      <ul className="mt-2">
+        {rows.map((p) => (
+          <li key={p.teamId} className="border-t border-line py-2" data-person={p.teamId}>
+            <div className="flex items-center justify-between gap-3">
+              <p className="min-w-0 text-sm">
+                <span className="block truncate font-bold">{teams[p.teamId].manager}</span>
+                <span className="block truncate text-xs text-muted">{teams[p.teamId].name}</span>
+              </p>
+              {p.claimed && p.teamId !== me && (
+                <button
+                  type="button"
+                  onClick={confirming === p.teamId ? () => void reset(p.teamId) : () => setConfirming(p.teamId)}
+                  className="min-h-10 shrink-0 rounded-lg bg-bad-soft px-3 text-sm font-bold text-bad"
+                >
+                  {confirming === p.teamId ? 'Tap again to reset' : 'Reset PIN'}
+                </button>
+              )}
+            </div>
+            <p className="mt-1 text-xs text-muted">
+              {p.claimed ? (
+                <>
+                  <span title={p.lastSeenAt ? easternTime(p.lastSeenAt) : undefined}>
+                    Last here {ago(p.lastSeenAt, now)}
+                  </span>
+                  {' · '}
+                  <span title={p.lastLoginAt ? easternTime(p.lastLoginAt) : undefined}>
+                    signed in {ago(p.lastLoginAt, now)}
+                  </span>
+                  {' · '}
+                  {p.logins} {p.logins === 1 ? 'sign-in' : 'sign-ins'}
+                  {' · '}
+                  {p.bets} {p.bets === 1 ? 'bet' : 'bets'}
+                  {p.locked && <strong className="text-bad"> · Locked</strong>}
+                </>
+              ) : (
+                'No PIN yet'
+              )}
+            </p>
+          </li>
+        ))}
+      </ul>
+      {note && (
+        <p role="status" className="mt-2 text-sm font-semibold text-in">
+          {note}
+        </p>
+      )}
+    </div>
+  );
+}
+
+/** The commissioner's menu: put up new prices, see who has been here, free a name. */
 export function CommissionerTools({
   state,
   teams,
@@ -176,13 +313,9 @@ export function CommissionerTools({
 }) {
   const [message, setMessage] = useState<{ text: string; bad: boolean } | null>(null);
   const [busy, setBusy] = useState(false);
-  const [target, setTarget] = useState('');
-  const [confirming, setConfirming] = useState(false);
   const week = state.nextWeek;
   const beforeCutoff = state.nextClosesAt !== null && new Date(state.now) < new Date(state.nextClosesAt);
   const current = state.board !== null && !state.board.stale && state.board.week === week;
-  const others = state.claimed.filter((id) => id !== state.me?.teamId);
-  const waiting = week !== null && beforeCutoff && !current;
 
   const post = async () => {
     setBusy(true);
@@ -191,83 +324,41 @@ export function CommissionerTools({
     setMessage(reply.error ? { text: reply.error, bad: true } : { text: `Week ${week} lines are up.`, bad: false });
   };
 
-  const reset = async () => {
-    const reply = await act('reset', { teamId: target });
-    setConfirming(false);
-    setMessage(
-      reply.error
-        ? { text: reply.error, bad: true }
-        : { text: `${teams[target].name} can now make a new PIN.`, bad: false },
-    );
-    setTarget('');
-  };
-
   return (
-    <details className="rounded-xl border border-line px-3" open={waiting}>
-      <summary className="min-h-11 py-2.5 text-sm font-bold">
-        Commissioner tools{waiting ? ': new lines needed' : ''}
-      </summary>
-      <div className="space-y-3 pb-3">
-        {week !== null && beforeCutoff ? (
-          <>
-            <button type="button" onClick={post} disabled={busy || !canPrice} className={PRIMARY}>
-              {busy
-                ? 'Posting…'
-                : !canPrice
-                  ? 'Working out prices…'
-                  : current
-                    ? `Re-post Week ${week} at today’s prices`
-                    : `Post Week ${week} lines`}
-            </button>
-            <p className="text-sm text-muted">
-              Enter all of the last week’s final scores first, and wait a minute for the site to pick them up. Bets
-              already placed keep their price.
-            </p>
-          </>
-        ) : (
+    <div className="space-y-3 rounded-xl border border-line p-3" data-admin>
+      <h3 className="text-sm font-bold">Commissioner menu</h3>
+      {week !== null && beforeCutoff ? (
+        <>
+          <button type="button" onClick={post} disabled={busy || !canPrice} className={PRIMARY}>
+            {busy
+              ? 'Posting…'
+              : !canPrice
+                ? 'Working out prices…'
+                : current
+                  ? `Re-post Week ${week} at today’s prices`
+                  : `Post Week ${week} lines`}
+          </button>
           <p className="text-sm text-muted">
-            {week === null
-              ? 'No games are waiting. Enter the next matchups to open another week.'
-              : `Week ${week} has closed. Post again once its final scores are in.`}
+            Enter all of the last week’s final scores first, and wait a minute for the site to pick them up. Bets
+            already placed keep their price.
           </p>
-        )}
-        {others.length > 0 && (
-          <div className="flex flex-wrap items-center gap-2 border-t border-line pt-3">
-            <label className="min-w-0 flex-1">
-              <span className="sr-only">Reset a PIN for</span>
-              <select
-                value={target}
-                onChange={(e) => {
-                  setTarget(e.target.value);
-                  setConfirming(false);
-                }}
-                className={FIELD}
-              >
-                <option value="">Reset someone’s PIN…</option>
-                {others.map((id) => (
-                  <option key={id} value={id}>
-                    {teams[id].manager} · {teams[id].name}
-                  </option>
-                ))}
-              </select>
-            </label>
-            {target && (
-              <button
-                type="button"
-                onClick={confirming ? reset : () => setConfirming(true)}
-                className="min-h-11 rounded-lg bg-bad-soft px-4 text-sm font-bold text-bad"
-              >
-                {confirming ? 'Tap again to reset' : 'Reset PIN'}
-              </button>
-            )}
-          </div>
-        )}
-        {message && (
-          <p role="status" className={`text-sm font-semibold ${message.bad ? 'text-bad' : 'text-in'}`}>
-            {message.text}
-          </p>
-        )}
+        </>
+      ) : (
+        <p className="text-sm text-muted">
+          {week === null
+            ? 'No games are waiting. Enter the next matchups to open another week.'
+            : `Week ${week} has closed. Post again once its final scores are in.`}
+        </p>
+      )}
+      {message && (
+        <p role="status" className={`text-sm font-semibold ${message.bad ? 'text-bad' : 'text-in'}`}>
+          {message.text}
+        </p>
+      )}
+      <div className="border-t border-line pt-3">
+        <h3 className="mb-1 text-sm font-bold">People</h3>
+        <People teams={teams} act={act} me={state.me?.teamId ?? ''} />
       </div>
-    </details>
+    </div>
   );
 }

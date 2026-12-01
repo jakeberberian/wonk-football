@@ -6,7 +6,7 @@ import { blockedReason, buildBoard, type BoardLine } from '../lib/book';
 import { PARLAY } from '../lib/odds';
 import type { GameModel, SimulationResult, TeamRecord } from '../lib/simulator';
 import type { Game, TeamInfo } from '../lib/types';
-import { CommissionerTools, Wallet } from './book/Account';
+import { AdminButton, CommissionerTools, needsLines, Wallet } from './book/Account';
 import { BetSlip } from './book/BetSlip';
 import { FuturesBoard, GameLinesBoard, PropsBoard } from './book/Markets';
 import { easternTime, type Counter } from './book/parts';
@@ -45,6 +45,7 @@ export function Sportsbook({
   const [view, setView] = useState<View>('games');
   const [slip, setSlip] = useState<{ key: string; boardId: number; price: number } | null>(null);
   const [signingIn, setSigningIn] = useState(false);
+  const [adminOpen, setAdminOpen] = useState(false);
   const [parlaying, setParlaying] = useState(false);
   const [legs, setLegs] = useState<Array<{ key: string; price: number }>>([]);
 
@@ -167,7 +168,15 @@ export function Sportsbook({
   return (
     <div className={`mx-auto max-w-2xl space-y-4 ${showParlaySlip ? 'pb-[26rem]' : slipLine ? 'pb-64' : ''}`}>
       <Section>
-        <Heading title="Wonk Sportsbook" hint="Play money only. Your picks on other pages don’t move these prices." />
+        <Heading
+          title="Wonk Sportsbook"
+          hint="Play money only. Your picks on other pages don’t move these prices."
+          action={
+            state?.me?.commissioner ? (
+              <AdminButton open={adminOpen} alert={needsLines(state)} onToggle={() => setAdminOpen(!adminOpen)} />
+            ) : undefined
+          }
+        />
         {state && (
           <Wallet
             state={state}
@@ -186,7 +195,7 @@ export function Sportsbook({
         )}
       </Section>
 
-      {state?.me?.commissioner && (
+      {state?.me?.commissioner && adminOpen && (
         <CommissionerTools state={state} teams={teams} act={act} onPost={post} canPrice={localBoard !== null} />
       )}
 

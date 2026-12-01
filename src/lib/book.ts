@@ -180,6 +180,19 @@ export interface BookState {
   me: { teamId: string; commissioner: boolean; available: number; bets: Bet[] } | null;
 }
 
+/** One row of the commissioner's People list. */
+export interface AdminPerson {
+  teamId: string;
+  claimed: boolean;
+  claimedAt: string | null;
+  lastLoginAt: string | null;
+  lastSeenAt: string | null;
+  logins: number;
+  devices: number;
+  locked: boolean;
+  bets: number;
+}
+
 export const lineKey = (market: Market, gameId: string | null, pick: string): string =>
   `${market}:${gameId ?? ''}:${pick}`;
 

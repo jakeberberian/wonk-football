@@ -28,7 +28,10 @@ create table public.book_accounts (
   pin_hash text not null,
   failed int not null default 0,
   locked_until timestamptz,
-  created_at timestamptz not null default now()
+  created_at timestamptz not null default now(),
+  last_login_at timestamptz,
+  last_seen_at timestamptz,
+  logins int not null default 0
 );
 
 -- A signed-in device. Only a hash of its token is kept.
@@ -480,6 +483,7 @@ declare
   token text := encode(gen_random_bytes(24), 'hex');
 begin
   insert into book_sessions (token_hash, team_id) values (encode(digest(token, 'sha256'), 'hex'), p_team);
+  update book_accounts set last_login_at = now(), last_seen_at = now(), logins = logins + 1 where team_id = p_team;
   return jsonb_build_object('ok', true, 'token', token);
 end;
 $$;
@@ -522,6 +526,10 @@ begin
     select s.team_id into me from book_sessions s where s.token_hash = encode(digest(token, 'sha256'), 'hex');
   end if;
 
+  if me is not null and action = 'state' then
+    update book_accounts set last_seen_at = now()
+    where team_id = me and (last_seen_at is null or last_seen_at < now() - interval '1 minute');
+  end if;
   if action = 'state' then
     select * into board from book_boards order by id desc limit 1;
     if board.id is not null then
@@ -615,6 +623,24 @@ begin
     return jsonb_build_object('error', 'Please sign in again.', 'signedOut', true);
   end if;
 
+  if action = 'admin' then
+    if me <> commissioner then
+      return jsonb_build_object('error', 'Only the commissioner can see this.');
+    end if;
+    return jsonb_build_object('ok', true, 'people', (
+      select jsonb_agg(jsonb_build_object(
+        'teamId', t.id,
+        'claimed', a.team_id is not null,
+        'claimedAt', a.created_at,
+        'lastLoginAt', a.last_login_at,
+        'lastSeenAt', a.last_seen_at,
+        'logins', coalesce(a.logins, 0),
+        'devices', (select count(*) from book_sessions s where s.team_id = t.id),
+        'locked', coalesce(a.locked_until > now(), false),
+        'bets', (select count(*) from book_bets b where b.team_id = t.id and not b.voided)
+      ) order by t.id)
+      from teams t left join book_accounts a on a.team_id = t.id));
+  end if;
   if action = 'post' then
     if me <> commissioner then
       return jsonb_build_object('error', 'Only the commissioner can post lines.');

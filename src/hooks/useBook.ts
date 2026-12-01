@@ -1,7 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useRef, useState } from 'react';
-import type { BookState } from '../lib/book';
+import type { AdminPerson, BookState } from '../lib/book';
 
 const TOKEN_KEY = 'wonk-book-token';
 /** How often an open sportsbook checks for new lines and results. */
@@ -13,6 +13,7 @@ export interface Reply {
   token?: string;
   signedOut?: boolean;
   unavailable?: boolean;
+  people?: AdminPerson[];
 }
 
 export type BookStatus = 'loading' | 'ready' | 'unavailable' | 'error';

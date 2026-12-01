@@ -33,6 +33,11 @@ const TABS = [
 ] as const;
 type Tab = (typeof TABS)[number]['id'];
 
+// The Odds tab is hidden while it is being rebuilt. Set SHOW_ODDS to true to
+// bring it back. Until then, adding ?preview=odds to the address shows it.
+const SHOW_ODDS = false;
+const PREVIEW_PARAM = 'preview';
+
 const TEAM_KEY = 'wonk-my-team';
 const NO_PICKS: Picks = {};
 const settings = DEFAULT_SETTINGS;
@@ -48,6 +53,8 @@ async function copyText(text: string): Promise<boolean> {
 
 export function App({ data }: { data: LeagueData }) {
   const [tab, setTab] = useState<Tab>('picks');
+  const [showOdds, setShowOdds] = useState(SHOW_ODDS);
+  const tabs = TABS.filter((t) => t.id !== 'odds' || showOdds);
   const [picks, setPicks] = useState<Picks>({});
   const [bracketPicks, setBracketPicks] = useState<BracketPicks>({});
   const [myTeamId, setMyTeamId] = useState<string | null>(null);
@@ -148,8 +155,10 @@ export function App({ data }: { data: LeagueData }) {
         showToast('That share link couldn’t be read.');
       }
     }
+    const oddsAllowed = SHOW_ODDS || new URLSearchParams(window.location.search).get(PREVIEW_PARAM) === 'odds';
+    setShowOdds(oddsAllowed);
     const fromHash = () => {
-      const found = TABS.find((t) => `#${t.id}` === window.location.hash);
+      const found = TABS.find((t) => `#${t.id}` === window.location.hash && (t.id !== 'odds' || oddsAllowed));
       setTab(found?.id ?? 'picks');
     };
     fromHash();
@@ -195,6 +204,7 @@ export function App({ data }: { data: LeagueData }) {
 
   const share = async () => {
     const url = new URL(window.location.href);
+    url.searchParams.delete(PREVIEW_PARAM);
     if (hasPicks || Object.keys(bracketPicks).length) {
       url.searchParams.set(STATE_PARAM, encodeScenario(picks, bracketPicks));
     } else {
@@ -214,7 +224,7 @@ export function App({ data }: { data: LeagueData }) {
 
   const nav = (className: string, itemClass: (active: boolean) => string) => (
     <nav aria-label="Sections" className={className}>
-      {TABS.map((t) => (
+      {tabs.map((t) => (
         <button
           key={t.id}
           type="button"
@@ -345,7 +355,7 @@ export function App({ data }: { data: LeagueData }) {
       </main>
 
       {nav(
-        'fixed inset-x-0 bottom-0 z-40 grid grid-cols-5 border-t border-line bg-card pb-[env(safe-area-inset-bottom)] lg:hidden',
+        'fixed inset-x-0 bottom-0 z-40 grid auto-cols-fr grid-flow-col border-t border-line bg-card pb-[env(safe-area-inset-bottom)] lg:hidden',
         (active) =>
           `h-14 border-t-2 text-xs font-bold ${active ? 'border-accent text-accent' : 'border-transparent text-muted'}`,
       )}

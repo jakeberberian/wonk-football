@@ -472,12 +472,9 @@ export function blockedReason(
     const againstMe = line.market === 'total' ? line.pick === 'under' : line.pick !== me;
     return againstMe ? OWN : null;
   }
-  if ((line.market === 'mile' || line.market === 'low_scorer') && line.pick === me) return OWN;
   const opponent = mine ? (mine.teamAId === me ? mine.teamBId : mine.teamAId) : null;
-  const backing = ['champion', 'final', 'playoffs', 'bye', 'consolation', 'top_seed', 'points_leader'];
-  const pair = line.market === 'matchup' ? line.pick.split('|') : [];
-  if (opponent && ((backing.includes(line.market) && line.pick === opponent) || (pair.includes(opponent) && !pair.includes(me)))) {
-    return 'You can’t back the team you’re playing this week.';
+  if (((line.market === 'mile' || line.market === 'low_scorer') && line.pick === me) || (line.market === 'top_scorer' && line.pick === opponent)) {
+    return OWN;
   }
   const seed = currentSeed(games, me);
   const againstSeed =

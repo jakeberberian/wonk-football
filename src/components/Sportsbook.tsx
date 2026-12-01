@@ -277,8 +277,8 @@ export function Sportsbook({
           <li>If a parlay leg is refunded, the legs left are priced again.</li>
           <li>A bet keeps the price it was placed at and can’t be cancelled.</li>
           <li>Betting closes at the week’s first NFL kickoff, or sooner if a score changes.</li>
-          <li>No betting against your own team, including the under in your game.</li>
-          <li>No futures that back the team you’re playing that week.</li>
+          <li>No betting against your own team: not the other side or the under in your game, not your opponent to top-score your week, not yourself to finish last.</li>
+          <li>Everything else is open, including futures on the team you’re playing.</li>
           <li>Other people see your bets after that week closes.</li>
           <li>Bets settle when final scores are entered. A tie on a game bet is refunded.</li>
           <li>Highest and lowest scorer count teams with a matchup that week. Teams tied for it all win.</li>

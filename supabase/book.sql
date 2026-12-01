@@ -735,13 +735,8 @@ begin
         return jsonb_build_object('error', 'You can''t bet against your own team.');
       end if;
     else
-      if m in ('mile', 'low_scorer') and chosen = me then
+      if (m in ('mile', 'low_scorer') and chosen = me) or (m = 'top_scorer' and chosen = opponent) then
         return jsonb_build_object('error', 'You can''t bet against your own team.');
-      end if;
-      if (m in ('champion', 'final', 'playoffs', 'top_seed', 'bye', 'points_leader', 'consolation') and chosen = opponent)
-         or (m = 'matchup' and opponent in (split_part(chosen, '|', 1), split_part(chosen, '|', 2))
-             and me not in (split_part(chosen, '|', 1), split_part(chosen, '|', 2))) then
-        return jsonb_build_object('error', 'You can''t back the team you''re playing this week.');
       end if;
       select s.place into my_seed from book_standings() s where s.team = me;
       if (m = 'top_seed_title' and chosen = 'no' and my_seed = 1)

@@ -1,0 +1,90 @@
+/**
+ * Server-side loading of the league. Real names live only in the database.
+ * `LEAGUE_DATA_URL` points at a read-only endpoint that returns the league as
+ * JSON, and `LEAGUE_DATA_KEY` is the key it expects. Without the URL the app
+ * shows the made-up sample league. Both are host settings, never in Git.
+ */
+import { SAMPLE_LEAGUE } from '../data/sampleLeague';
+import { validateLeague } from './season';
+import type { Game, LeagueData, TeamInfo, Trade } from './types';
+
+/** How often the live site checks for new scores, in seconds. */
+export const REFRESH_SECONDS = 60;
+
+const isObject = (value: unknown): value is Record<string, unknown> =>
+  typeof value === 'object' && value !== null && !Array.isArray(value);
+
+const isText = (value: unknown): value is string => typeof value === 'string' && value.length > 0;
+const isNumber = (value: unknown): value is number => typeof value === 'number' && Number.isFinite(value);
+
+function isTeam(value: unknown): value is TeamInfo {
+  return isObject(value) && isText(value.id) && isText(value.name) && typeof value.manager === 'string';
+}
+
+function isGame(value: unknown): value is Game {
+  return (
+    isObject(value) &&
+    isText(value.id) &&
+    isNumber(value.week) &&
+    isText(value.teamAId) &&
+    isText(value.teamBId) &&
+    (value.status === 'upcoming' || value.status === 'live' || value.status === 'final') &&
+    isNumber(value.scoreA) &&
+    isNumber(value.scoreB)
+  );
+}
+
+function isTrade(value: unknown): value is Trade {
+  return (
+    isObject(value) &&
+    isText(value.id) &&
+    isText(value.date) &&
+    (value.status === 'completed' || value.status === 'vetoed') &&
+    Array.isArray(value.sides) &&
+    value.sides.every((s) => isObject(s) && isText(s.teamId) && Array.isArray(s.receives) && s.receives.every(isText))
+  );
+}
+
+/** Throws with a plain explanation when the data can't be trusted. */
+export function parseLeague(value: unknown): LeagueData {
+  if (!isObject(value)) throw new Error('League data is not an object.');
+  const { updatedLabel, teams, games, trades } = value;
+  if (!Array.isArray(teams) || teams.length !== 12 || !teams.every(isTeam)) {
+    throw new Error('League data needs exactly 12 well-formed teams.');
+  }
+  if (!Array.isArray(games) || !games.every(isGame)) throw new Error('League data has a malformed game.');
+  if (!Array.isArray(trades) || !trades.every(isTrade)) throw new Error('League data has a malformed trade.');
+  // Database nulls mean "not set".
+  const cleaned = games.map((g) => {
+    const copy: Game = { ...g };
+    if (!isNumber(copy.doneA)) delete copy.doneA;
+    if (!isNumber(copy.doneB)) delete copy.doneB;
+    if (!isText(copy.slot)) delete copy.slot;
+    return copy;
+  });
+  const problems = validateLeague({ teams, games: cleaned });
+  // A live game missing its starter count still renders, so it only warns.
+  const fatal = problems.filter((p) => !p.includes('starters'));
+  if (fatal.length) throw new Error(`League data problems: ${fatal.join(' ')}`);
+  for (const p of problems) console.warn(p);
+  return {
+    updatedLabel: isText(updatedLabel) ? updatedLabel : '',
+    teams,
+    games: cleaned,
+    trades,
+    isSample: false,
+  };
+}
+
+export async function getLeagueData(): Promise<LeagueData> {
+  const url = process.env.LEAGUE_DATA_URL;
+  if (!url) return SAMPLE_LEAGUE;
+  const key = process.env.LEAGUE_DATA_KEY;
+  const response = await fetch(url, {
+    headers: key ? { Authorization: `Bearer ${key}` } : undefined,
+    next: { revalidate: REFRESH_SECONDS },
+  });
+  // Throwing keeps the last good page online instead of swapping in sample data.
+  if (!response.ok) throw new Error(`League data request failed with status ${response.status}.`);
+  return parseLeague(await response.json());
+}

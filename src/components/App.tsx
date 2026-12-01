@@ -1,0 +1,375 @@
+'use client';
+
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useSimulation } from '../hooks/useSimulation';
+import { buildOfficialSlots, computeBracket, type BracketPicks } from '../lib/bracket';
+import type { BracketId, SlotId } from '../lib/bracketShape';
+import { analyzePaths, computeStandings, modelGames, tiebreakOutlook } from '../lib/scenario';
+import { buildSeason } from '../lib/season';
+import { decodeScenario, encodeScenario, STATE_PARAM } from '../lib/shareState';
+import {
+  applyPicks,
+  computeClinch,
+  currentStandings,
+  DEFAULT_SETTINGS,
+  estimateStrengths,
+  type Picks,
+} from '../lib/simulator';
+import type { LeagueData, Side } from '../lib/types';
+import { Brackets } from './Brackets';
+import { League } from './League';
+import { MyPath } from './MyPath';
+import { OddsBoard } from './OddsBoard';
+import { PickGames } from './PickGames';
+import { Standings } from './Standings';
+import type { TeamLookup } from './ui';
+
+const TABS = [
+  { id: 'picks', label: 'Picks' },
+  { id: 'path', label: 'My Path' },
+  { id: 'bracket', label: 'Bracket' },
+  { id: 'odds', label: 'Odds' },
+  { id: 'league', label: 'League' },
+] as const;
+type Tab = (typeof TABS)[number]['id'];
+
+const TEAM_KEY = 'wonk-my-team';
+const NO_PICKS: Picks = {};
+const settings = DEFAULT_SETTINGS;
+
+async function copyText(text: string): Promise<boolean> {
+  try {
+    await navigator.clipboard.writeText(text);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export function App({ data }: { data: LeagueData }) {
+  const [tab, setTab] = useState<Tab>('picks');
+  const [picks, setPicks] = useState<Picks>({});
+  const [bracketPicks, setBracketPicks] = useState<BracketPicks>({});
+  const [myTeamId, setMyTeamId] = useState<string | null>(null);
+  const [toast, setToast] = useState<{ message: string; link?: string } | null>(null);
+  const toastTimer = useRef<number | undefined>(undefined);
+
+  const showToast = useCallback((message: string, link?: string) => {
+    window.clearTimeout(toastTimer.current);
+    setToast({ message, link });
+    // A link that has to be copied by hand stays until dismissed.
+    if (!link) toastTimer.current = window.setTimeout(() => setToast(null), 3000);
+  }, []);
+
+  const teams: TeamLookup = useMemo(() => Object.fromEntries(data.teams.map((t) => [t.id, t])), [data.teams]);
+  const sortedTeams = useMemo(() => [...data.teams].sort((a, b) => a.name.localeCompare(b.name)), [data.teams]);
+  const season = useMemo(() => buildSeason(data), [data]);
+  const strengths = useMemo(() => estimateStrengths(season.baseline, season.open, settings.sigmaBase), [season]);
+  const official = useMemo(() => buildOfficialSlots(season.playoffGames, strengths, settings), [season, strengths]);
+
+  // Reality: no picks applied.
+  const realGames = useMemo(() => applyPicks(season.open, NO_PICKS), [season]);
+  const models = useMemo(() => modelGames(realGames, strengths, settings), [realGames, strengths]);
+  const records = useMemo(() => currentStandings(season.baseline, realGames), [season, realGames]);
+  const realClinch = useMemo(() => computeClinch(season.baseline, realGames), [season, realGames]);
+  const realTable = useMemo(
+    () => computeStandings(season.baseline, realGames, models, realClinch),
+    [season, realGames, models, realClinch],
+  );
+
+  // The scenario on screen: reality plus picks. All of it is instant.
+  const scenarioGames = useMemo(() => applyPicks(season.open, picks), [season, picks]);
+  const scenarioKey = scenarioGames
+    .filter((g) => g.pick)
+    .map((g) => `${g.id}:${g.pick}`)
+    .join(',');
+  const hasPicks = scenarioKey !== '';
+  const clinch = useMemo(() => computeClinch(season.baseline, scenarioGames), [season, scenarioGames]);
+  const table = useMemo(
+    () => computeStandings(season.baseline, scenarioGames, models, clinch),
+    [season, scenarioGames, models, clinch],
+  );
+
+  // Percentages need the simulator, which runs in the background.
+  const realInput = useMemo(
+    () => ({ key: '', teams: season.baseline, games: realGames, official, settings }),
+    [season, realGames, official],
+  );
+  const scenarioInput = useMemo(
+    () =>
+      hasPicks ? { key: scenarioKey, teams: season.baseline, games: scenarioGames, official, settings } : null,
+    [hasPicks, scenarioKey, season, scenarioGames, official],
+  );
+  const realSnapshot = useSimulation(realInput);
+  const scenarioSnapshot = useSimulation(scenarioInput);
+  const realSim = realSnapshot?.simulation ?? null;
+  const shownSnapshot = hasPicks ? scenarioSnapshot : realSnapshot;
+  const scenarioSim = shownSnapshot && shownSnapshot.key === scenarioKey ? shownSnapshot.simulation : null;
+
+  const brackets = useMemo(() => {
+    const order = table.rows.map((r) => r.teamId);
+    return {
+      playoff: computeBracket('playoff', order.slice(0, 6), strengths, settings, official, bracketPicks),
+      consolation: computeBracket('consolation', order.slice(6, 12), strengths, settings, official, bracketPicks),
+    };
+  }, [table, strengths, official, bracketPicks]);
+
+  const analysis = useMemo(
+    () => (myTeamId && tab === 'path' ? analyzePaths(season.baseline, realGames, models, myTeamId) : null),
+    [myTeamId, tab, season, realGames, models],
+  );
+  const planRow = useMemo(() => {
+    if (!analysis?.plan) return undefined;
+    const planGames = applyPicks(season.open, analysis.plan.picks);
+    const planTable = computeStandings(season.baseline, planGames, models, computeClinch(season.baseline, planGames));
+    return planTable.rows.find((r) => r.teamId === myTeamId);
+  }, [analysis, season, models, myTeamId]);
+  const outlook = useMemo(
+    () => (myTeamId ? tiebreakOutlook(season.baseline, realGames, myTeamId) : null),
+    [myTeamId, season, realGames],
+  );
+
+  // After mount: remembered team, shared scenario and the tab in the address bar.
+  useEffect(() => {
+    try {
+      const saved = window.localStorage.getItem(TEAM_KEY);
+      if (saved && data.teams.some((t) => t.id === saved)) setMyTeamId(saved);
+    } catch {
+      // Storage can be blocked. The team just isn't remembered.
+    }
+    const encoded = new URLSearchParams(window.location.search).get(STATE_PARAM);
+    if (encoded) {
+      const decoded = decodeScenario(encoded, season.open, data.teams);
+      if (decoded) {
+        setPicks(decoded.picks);
+        setBracketPicks(decoded.bracket);
+        showToast('Loaded a shared scenario');
+      } else {
+        showToast('That share link couldn’t be read.');
+      }
+    }
+    const fromHash = () => {
+      const found = TABS.find((t) => `#${t.id}` === window.location.hash);
+      setTab(found?.id ?? 'picks');
+    };
+    fromHash();
+    window.addEventListener('hashchange', fromHash);
+    return () => window.removeEventListener('hashchange', fromHash);
+    // Runs once. Later data refreshes must not undo the person's picks.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  useEffect(() => () => window.clearTimeout(toastTimer.current), []);
+
+  const go = (next: Tab) => {
+    setTab(next);
+    window.history.pushState(window.history.state, '', `${window.location.pathname}${window.location.search}#${next}`);
+    window.scrollTo({ top: 0 });
+  };
+
+  const chooseTeam = (id: string) => {
+    setMyTeamId(id);
+    try {
+      window.localStorage.setItem(TEAM_KEY, id);
+    } catch {
+      // Not remembered, which is fine.
+    }
+  };
+
+  const pick = (gameId: string, side: Side | undefined) =>
+    setPicks((prev) => {
+      const next = { ...prev };
+      if (side) next[gameId] = side;
+      else delete next[gameId];
+      return next;
+    });
+
+  const fillFavorites = () =>
+    setPicks((prev) => {
+      const next = { ...prev };
+      for (const g of realGames) {
+        if (g.status !== 'final' && !next[g.id]) next[g.id] = models[g.id].modelProbA >= 0.5 ? 'A' : 'B';
+      }
+      return next;
+    });
+
+  const share = async () => {
+    const url = new URL(window.location.href);
+    if (hasPicks || Object.keys(bracketPicks).length) {
+      url.searchParams.set(STATE_PARAM, encodeScenario(picks, bracketPicks));
+    } else {
+      url.searchParams.delete(STATE_PARAM);
+    }
+    window.history.replaceState(window.history.state, '', url);
+    if (await copyText(url.toString())) showToast('Link copied');
+    else showToast('Copy this link to share:', url.toString());
+  };
+
+  const seedNote =
+    table.pickedCount === 0
+      ? 'Seeded from the current standings.'
+      : table.mode === 'complete'
+        ? 'Seeded from your scenario.'
+        : 'Seeded from the standings with your picks.';
+
+  const nav = (className: string, itemClass: (active: boolean) => string) => (
+    <nav aria-label="Sections" className={className}>
+      {TABS.map((t) => (
+        <button
+          key={t.id}
+          type="button"
+          aria-current={tab === t.id ? 'page' : undefined}
+          onClick={() => go(t.id)}
+          className={itemClass(tab === t.id)}
+        >
+          {t.label}
+        </button>
+      ))}
+    </nav>
+  );
+
+  return (
+    <>
+      <header className="border-b border-line bg-card">
+        <div className="mx-auto flex max-w-6xl items-center gap-3 px-3 py-3 sm:px-6">
+          <div className="min-w-0 flex-1">
+            <h1 className="truncate text-base font-extrabold sm:text-lg">Wonk Football League</h1>
+            <p className="truncate text-xs text-muted">2026 Playoff Machine · {data.updatedLabel}</p>
+          </div>
+          {nav(
+            'hidden gap-1 lg:flex',
+            (active) =>
+              `min-h-10 rounded-lg px-4 text-sm font-semibold ${active ? 'bg-accent text-white' : 'text-muted hover:text-ink'}`,
+          )}
+          <button
+            type="button"
+            onClick={share}
+            className="min-h-10 shrink-0 rounded-lg border border-line px-3 text-sm font-semibold"
+          >
+            Share
+          </button>
+        </div>
+      </header>
+
+      <main className="mx-auto max-w-6xl space-y-4 px-3 pb-40 pt-4 sm:px-6 lg:pb-10">
+        {data.isSample && (
+          <p role="note" className="rounded-xl bg-bye-soft px-3 py-2 text-sm text-bye">
+            Showing a made-up sample league.
+          </p>
+        )}
+
+        {tab === 'picks' && (
+          <PickGames
+            teams={teams}
+            games={season.open}
+            models={models}
+            records={records}
+            picks={picks}
+            myTeamId={myTeamId}
+            myRow={table.rows.find((r) => r.teamId === myTeamId)}
+            onPick={pick}
+            onFillFavorites={fillFavorites}
+            onClear={() => setPicks({})}
+            standings={
+              <Standings table={table} teams={teams} clinch={clinch} sim={scenarioSim} myTeamId={myTeamId} />
+            }
+          />
+        )}
+
+        {tab === 'path' && (
+          <MyPath
+            teamList={sortedTeams}
+            teams={teams}
+            teamId={myTeamId}
+            onChooseTeam={chooseTeam}
+            standings={realTable}
+            clinch={realClinch}
+            sim={realSim}
+            games={season.open}
+            analysis={analysis}
+            planRow={planRow}
+            outlook={outlook}
+            hasPicks={hasPicks}
+            onTryScenario={() => {
+              if (!analysis?.plan) return;
+              setPicks(analysis.plan.picks);
+              setBracketPicks({});
+              go('picks');
+              showToast('Picks filled with your path');
+              window.setTimeout(() => {
+                if (window.matchMedia('(max-width: 1023px)').matches) {
+                  document.getElementById('standings')?.scrollIntoView();
+                }
+              }, 50);
+            }}
+          />
+        )}
+
+        {tab === 'bracket' && (
+          <Brackets
+            results={brackets}
+            teams={teams}
+            myTeamId={myTeamId}
+            seedNote={seedNote}
+            picks={{ ...brackets.playoff.picks, ...brackets.consolation.picks }}
+            onPick={(id: SlotId, teamId) =>
+              setBracketPicks((prev) => {
+                const next = { ...prev };
+                if (teamId) next[id] = teamId;
+                else delete next[id];
+                return next;
+              })
+            }
+            onReset={(bracket: BracketId) =>
+              setBracketPicks((prev) =>
+                Object.fromEntries(Object.entries(prev).filter(([id]) => !id.startsWith(`${bracket}-`))),
+              )
+            }
+          />
+        )}
+
+        {tab === 'odds' && (
+          <OddsBoard
+            games={[...season.open, ...season.playoffGames]}
+            models={{ ...models, ...modelGames(season.playoffGames, strengths, settings) }}
+            sim={realSim}
+            clinch={realClinch}
+            teams={teams}
+            myTeamId={myTeamId}
+          />
+        )}
+
+        {tab === 'league' && (
+          <League data={data} teams={teams} sim={realSim} clinch={realClinch} myTeamId={myTeamId} />
+        )}
+      </main>
+
+      {nav(
+        'fixed inset-x-0 bottom-0 z-40 grid grid-cols-5 border-t border-line bg-card pb-[env(safe-area-inset-bottom)] lg:hidden',
+        (active) =>
+          `h-14 border-t-2 text-xs font-bold ${active ? 'border-accent text-accent' : 'border-transparent text-muted'}`,
+      )}
+
+      <div aria-live="polite" className="pointer-events-none fixed inset-x-0 top-3 z-50 flex justify-center px-3">
+        {toast && (
+          <div className="pointer-events-auto w-full max-w-sm rounded-xl bg-ink p-3 text-sm font-semibold text-white shadow-xl">
+            <div className="flex items-start justify-between gap-3">
+              <span>{toast.message}</span>
+              <button type="button" aria-label="Dismiss" onClick={() => setToast(null)}>
+                ✕
+              </button>
+            </div>
+            {toast.link && (
+              <input
+                readOnly
+                value={toast.link}
+                onFocus={(e) => e.target.select()}
+                className="mt-2 w-full rounded-md bg-white px-2 py-1 text-xs text-ink"
+              />
+            )}
+          </div>
+        )}
+      </div>
+    </>
+  );
+}

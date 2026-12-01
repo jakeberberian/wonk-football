@@ -19,7 +19,7 @@ DEMAND = {'QB': 12, 'RB': 34, 'WR': 36, 'TE': 14}
 PICK_TOP, PICK_FADE, PICK_NEXT_YEAR, PICK_WEEKS = 7.0, 4.0, 0.5, 16
 LAST_FANTASY_WEEK = 17
 # By the size of the gap in expected points: (below this, winner, loser).
-GRADES = [(10, 'B', 'B'), (25, 'B+', 'B-'), (40, 'A-', 'C+'), (60, 'A', 'C'), (math.inf, 'A+', 'D')]
+GRADES = [(10, 'B', 'B'), (25, 'B+', 'B-'), (40, 'A-', 'C+'), (60, 'A', 'C'), (80, 'A+', 'D'), (math.inf, 'A+', 'F')]
 
 def load(path):
     d = pd.read_csv(path, low_memory=False)

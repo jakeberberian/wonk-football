@@ -150,7 +150,7 @@ export function Trades({ trades, teams }: { trades: readonly Trade[]; teams: Tea
           <li>A player is worth how far he rates above a typical free replacement, adjusted for recent missed games.</li>
           <li>Players count for the weeks left this season when the trade was made.</li>
           <li>Draft picks count for a full season next year, at half value. The half is a judgment call.</li>
-          <li>A B means the sides are within 10 expected points. An A- or better means a win by 25 or more.</li>
+          <li>A B means the sides are within 10 expected points. An A- or better means a win by 25 or more. A+ is 60 or more, and a loss by 80 or more is an F.</li>
           <li>Grades don’t know either roster’s needs or any injury news. The written takes do look at lineups.</li>
         </ul>
       </details>

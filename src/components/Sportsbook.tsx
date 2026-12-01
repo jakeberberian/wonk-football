@@ -286,19 +286,6 @@ export function Sportsbook({
           <li>Most Wonk Bucks after Week 17 picks their Week 1 opponent next season. Place at least one bet to qualify.</li>
         </ul>
       </details>
-      <details className="border-t border-line pt-2">
-        <summary className="min-h-10 py-2 text-sm font-semibold text-muted">How the odds work</summary>
-        <ul className="list-disc space-y-1 pl-5 text-sm text-muted">
-          <li>Prices use each team’s season scoring and its current roster. No Yahoo projections.</li>
-          <li>Roster news after the last update isn’t counted.</li>
-          <li>The house edge is built into every price. It’s smallest near 50/50 and biggest on long shots.</li>
-          <li>Spreads and totals are −120 on both sides. An even moneyline is too.</li>
-          <li>Props and futures carry a much bigger edge. An even yes-or-no prop is −170 on each side.</li>
-          <li>Parlays pay much less than their legs multiplied together.</li>
-          <li>Record-score props lean on how often big scores have really happened.</li>
-          <li>Nothing pays longer than +2,500.</li>
-        </ul>
-      </details>
 
       {showParlaySlip && state && posted && week !== null && (
         <ParlaySlip

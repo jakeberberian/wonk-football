@@ -71,7 +71,7 @@ than a plain season average.
 
 Each side's total is in expected fantasy points. A player counts for the fantasy
 weeks left after the trade date. A draft pick counts for a full season next year
-at half value. Within 10 points is B and B; 25 or more gets A- or better. The
+at half value. Within 10 points is B and B; 25 or more gets A- or better, 60 or more A+, and a loss by 80 or more is an F. The
 pick values, the half-value discount and the letter cutoffs are judgment calls,
 set at the top of the script.
 

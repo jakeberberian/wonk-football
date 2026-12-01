@@ -1,7 +1,7 @@
 # Wonk Football League: 2026 Playoff Machine
 
 Pick the remaining games and see the standings, your path to the playoffs, the
-brackets and just-for-fun betting lines for our 12-team league. Built with Next.js
+brackets for our 12-team league. Built with Next.js
 (App Router), TypeScript and Tailwind CSS.
 
 Team names, manager names, scores and trades live in a Supabase database, **not in
@@ -66,15 +66,45 @@ using this league's scoring, then grades each side.
 A player's rating weights recent games (6-game half-life) and leans on last
 season and the position's free-replacement level (worth 4 games). Those settings
 were chosen on 2025 data, where they predicted the next game only slightly better
-than a plain season average. The draft pick values and the letter cutoffs are
-judgment calls, set at the top of the script.
+than a plain season average.
 
-## Betting odds
+Each side's total is in expected fantasy points. A player counts for the fantasy
+weeks left after the trade date. A draft pick counts for a full season next year
+at half value. Within 10 points is B and B; 25 or more gets A- or better. The
+pick values, the half-value discount and the letter cutoffs are judgment calls,
+set at the top of the script.
 
-The Odds screen takes no bets. Prices include a large house edge: 113% on two-way
-game lines (an even line is -130 / -130) and at least 140% on championship odds,
-capped at +10,000. A market comes down when a side is above 97% implied, and game
-prices close once a game is marked live.
+## Odds screen
+
+Hidden on the live site while it's being worked on. It still shows on Vercel
+preview deployments, or set `SHOW_ODDS` in `src/app/page.tsx` to turn it on
+everywhere. It takes no bets.
+
+## Weekly roster update
+
+Projections count who each team has, who is on a bye and who is hurt. Redo this
+each week after waivers:
+
+1. In Yahoo, copy the whole **Starting Rosters** page into a file such as
+   `rosters.local.txt` (files named `*.local.*` stay out of Git).
+2. Save the league feed as `league.local.json`, and download
+   `stats_player_week_<season>.csv`, the same file for last season,
+   `stats_team_week_<season>.csv` and `games.csv` from the
+   [nflverse-data releases](https://github.com/nflverse/nflverse-data/releases)
+   into one folder.
+3. Run `python3 scripts/project_rosters.py rosters.local.txt league.local.json <folder> 2026 <week> <today> outlook.local.json`,
+   where `<week>` is the week the injury tags are about.
+4. Run the `outlook.local.sql` it writes against the database.
+
+Skip it and the site keeps using the last upload. With no upload at all,
+projections use season scoring only. Future weeks differ only where a bye, an
+injury tag or a posted game total says so.
+
+## Visitor counts
+
+Vercel Web Analytics, with no cookies. Turn it on once under **Analytics** in the
+Vercel project, then redeploy. Each screen is counted as its own page (for
+example `/path/t01`), and picks are not sent.
 
 ## Run locally
 
@@ -88,11 +118,14 @@ npm run dev
 With no settings you get the sample league. To use the real one, put
 `LEAGUE_DATA_URL` and `LEAGUE_DATA_KEY` in `.env.local` (ignored by Git).
 
-## How the odds work
+## How projections work
 
-- **Actual scores only.** No Yahoo or other outside projections are used.
-- **Team strength:** each team's scoring average, pulled toward the league average
-  to account for luck and small samples (empirical Bayes). All weeks count equally.
+- **No Yahoo or other fantasy projections.** Inputs are league scores, public NFL
+  box scores, NFL schedules and posted NFL game totals.
+- **Team strength:** half from the team's scoring average, pulled toward the league
+  average to account for luck and small samples (empirical Bayes), and half from
+  what its current roster projects to score. The 50/50 split and the injury
+  chances are judgment calls, set at the top of `scripts/project_rosters.py`.
 - **Weekly randomness:** standard deviation of 23 points, set in
   `DEFAULT_SETTINGS` in `src/lib/simulator.ts`.
 - **Live games:** the score so far and the number of finished starters update both
@@ -103,13 +136,16 @@ With no settings you get the sample league. To use the real one, put
   yet. A picked game uses the expected scores given that result.
 - **Clinched and eliminated** badges check every remaining win/loss combination.
 - **Brackets** work out all paths exactly for the seeds on screen.
-- **Betting lines** don't know about injuries, byes, trades or lineup changes.
-  See Betting odds below.
 
-Walk-forward check on weeks 4 to 12 of this season (54 games): the favorite won
-about 69% of the time and the stated score ranges were well calibrated. That is a
-small sample.
+Walk-forward check of the score-only half on weeks 4 to 12 of this season (54
+games): the favorite won about 69% of the time and the stated score ranges were
+well calibrated. That is a small sample. The roster half hasn't been checked the
+same way, because past lineups aren't saved.
 
 ## Share links
 
-**Share** puts your picks and bracket picks in the link.
+Every tab and sub-tab has its own address, such as `#bracket/consolation/16` or
+`#league/trades`, so refreshing and going back keep your place. **Copy link to
+this path** on My Path gives a link to one team's path (`#path/t01`). Opening it
+doesn't change the team the reader has saved. **Share** copies the current screen.
+Links also carry any picks and bracket picks.

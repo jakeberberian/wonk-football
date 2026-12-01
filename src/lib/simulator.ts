@@ -5,9 +5,9 @@
  *   B. Correlated Monte Carlo season, playoff and consolation simulator
  *   C. Deterministic clinch / elimination engine (exhaustive over W/L outcomes)
  */
-import { officialSlotProb, playBracket, BRACKET_IDS, type OfficialSlots } from './bracketShape';
+import { officialSlotProb, playBracket, BRACKET_IDS, SLOTS, SLOT_WEEK, type OfficialSlots } from './bracketShape';
 import { BYE_SPOTS, PAYOUTS, PLAYOFF_SPOTS, STARTERS } from './rules';
-import type { BaselineTeam, Game, Side } from './types';
+import type { BaselineTeam, Game, RosterOutlook, Side } from './types';
 
 export const DEFAULT_ITERATIONS = 15_000;
 export const DEFAULT_SEED = 2026;
@@ -111,7 +111,13 @@ export interface TeamStrength {
   variance: number;
   /** Weight on the team's own average. The rest goes to the league mean. */
   reliability: number;
+  /** Expected score for weeks the roster outlook covers. */
+  weekly?: Record<number, number>;
 }
+
+/** A team's expected score in one week. */
+export const meanFor = (strength: TeamStrength, week?: number): number =>
+  (week === undefined ? undefined : strength.weekly?.[week]) ?? strength.mean;
 
 /** Floor on tau^2 so a very bunched league never collapses to identical teams. */
 const MIN_BETWEEN_TEAM_VARIANCE = 4;
@@ -120,6 +126,7 @@ export function estimateStrengths(
   teams: readonly BaselineTeam[],
   games: readonly Game[],
   sigma: number,
+  outlook?: RosterOutlook,
 ): Record<string, TeamStrength> {
   const records = currentStandings(teams, games);
   const data = teams.map((t) => {
@@ -136,12 +143,18 @@ export function estimateStrengths(
   for (const d of data) {
     const noise = (sigma * sigma) / d.played;
     const reliability = tau2 / (tau2 + noise);
-    out[d.id] = {
-      ppg: d.ppg,
-      mean: leagueMean + reliability * (d.ppg - leagueMean),
-      variance: reliability * noise,
-      reliability,
-    };
+    const fromScores = leagueMean + reliability * (d.ppg - leagueMean);
+    out[d.id] = { ppg: d.ppg, mean: fromScores, variance: reliability * noise, reliability };
+    const roster = outlook?.teams[d.id];
+    if (!outlook || !roster) continue;
+    // The baseline blends what the team has scored with what its roster looks
+    // like now. Each covered week then moves by the full roster change.
+    const w = outlook.historyWeight;
+    const base = w * fromScores + (1 - w) * (leagueMean + roster.roster);
+    out[d.id].mean = base;
+    out[d.id].weekly = Object.fromEntries(
+      Object.entries(roster.weeks).map(([week, change]) => [week, Math.max(0, base + change)]),
+    );
   }
   return out;
 }
@@ -183,6 +196,7 @@ export function projectTeam(
   done: number | undefined,
   status: Game['status'],
   settings: ModelSettings,
+  week?: number,
 ): TeamProjection {
   if (status === 'final') return { score, muRem: 0, sigmaRem: 0, expectedFinal: score };
 
@@ -191,7 +205,8 @@ export function projectTeam(
   const left = 1 - f;
   const sigma2 = settings.sigmaBase * settings.sigmaBase;
   const v = strength.variance;
-  const mean = strength.mean + (f > 0 ? (v * (banked - f * strength.mean)) / (sigma2 + f * v) : 0);
+  const before = meanFor(strength, week);
+  const mean = before + (f > 0 ? (v * (banked - f * before)) / (sigma2 + f * v) : 0);
   const posteriorVar = (v * sigma2) / (sigma2 + f * v);
 
   const muRem = Math.max(0, left * mean);
@@ -214,8 +229,8 @@ export function analyzeGame(
   strengthB: TeamStrength,
   settings: ModelSettings,
 ): GameModel {
-  const a = projectTeam(strengthA, g.scoreA, g.doneA, g.status, settings);
-  const b = projectTeam(strengthB, g.scoreB, g.doneB, g.status, settings);
+  const a = projectTeam(strengthA, g.scoreA, g.doneA, g.status, settings, g.week);
+  const b = projectTeam(strengthB, g.scoreB, g.doneB, g.status, settings, g.week);
   const mean = a.expectedFinal - b.expectedFinal;
   const sd = Math.hypot(a.sigmaRem, b.sigmaRem);
   const modelProbA = sd > 1e-9 ? normalCdf(mean / sd) : mean > 1e-9 ? 1 : mean < -1e-9 ? 0 : 0.5;
@@ -255,8 +270,8 @@ export function expectedScoresGivenWinner(model: GameModel, winner: Side): [numb
  * drawn from Bayesian strength, and the uncertainty about that strength is added
  * to the weekly noise.
  */
-export function playoffWinProb(a: TeamStrength, b: TeamStrength, sigma: number): number {
-  return normalCdf((a.mean - b.mean) / Math.sqrt(2 * sigma * sigma + a.variance + b.variance));
+export function playoffWinProb(a: TeamStrength, b: TeamStrength, sigma: number, week?: number): number {
+  return normalCdf((meanFor(a, week) - meanFor(b, week)) / Math.sqrt(2 * sigma * sigma + a.variance + b.variance));
 }
 
 /* ------------------------------------------------------------------ */
@@ -385,6 +400,8 @@ export interface SimulationOptions {
   seed?: number;
   /** Playoff games that are final or in progress. */
   official?: OfficialSlots;
+  /** Roster-based expectations for coming weeks. */
+  outlook?: RosterOutlook;
 }
 
 export function simulateSeason(
@@ -398,7 +415,7 @@ export function simulateSeason(
   const official = options.official ?? {};
   const n = teams.length;
   const index = new Map(teams.map((t, i) => [t.id, i]));
-  const strengths = estimateStrengths(teams, schedule, settings.sigmaBase);
+  const strengths = estimateStrengths(teams, schedule, settings.sigmaBase, options.outlook);
 
   const games: SimGame[] = schedule.map((g) => {
     const a = index.get(g.teamAId);
@@ -450,13 +467,19 @@ export function simulateSeason(
   const playoffA = new Int32Array(gameCount * n);
   const playoffB = new Int32Array(gameCount * n);
 
-  // Playoff games: one uniform draw against a precomputed matchup probability.
-  const beats = new Float64Array(n * n);
-  for (let i = 0; i < n; i++) {
-    for (let j = 0; j < n; j++) {
-      beats[i * n + j] = playoffWinProb(strengths[teams[i].id], strengths[teams[j].id], settings.sigmaBase);
+  // Playoff games: one uniform draw against a precomputed matchup probability,
+  // worked out for the week each bracket game is played.
+  const beatsInWeek = (week: number) => {
+    const table = new Float64Array(n * n);
+    for (let i = 0; i < n; i++) {
+      for (let j = 0; j < n; j++) {
+        table[i * n + j] = playoffWinProb(strengths[teams[i].id], strengths[teams[j].id], settings.sigmaBase, week);
+      }
     }
-  }
+    return table;
+  };
+  const byWeek = new Map([15, 16, 17].map((week) => [week, beatsInWeek(week)]));
+  const beats = Object.fromEntries(SLOTS.map((slot) => [slot, byWeek.get(SLOT_WEEK[slot])!]));
   const playoffRng = new Rng(seed, 'playoffs');
   const hasOfficial = Object.keys(official).length > 0;
 
@@ -548,7 +571,7 @@ export function simulateSeason(
       playBracket(
         b * PLAYOFF_SPOTS,
         (slot, top, bottom) => {
-          let p = beats[order[top] * n + order[bottom]];
+          let p = beats[slot][order[top] * n + order[bottom]];
           if (hasOfficial) {
             p = officialSlotProb(official, bracket, slot, teams[order[top]].id, teams[order[bottom]].id) ?? p;
           }

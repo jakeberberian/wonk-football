@@ -7,6 +7,7 @@ import type { BracketId, SlotId } from '../lib/bracketShape';
 import { analyzePaths, computeStandings, modelGames, tiebreakOutlook } from '../lib/scenario';
 import { buildSeason } from '../lib/season';
 import { decodeScenario, encodeScenario, STATE_PARAM } from '../lib/shareState';
+import { DEFAULT_VIEW, formatHash, parseHash, type TabId, type ViewState } from '../lib/viewState';
 import {
   applyPicks,
   computeClinch,
@@ -20,6 +21,7 @@ import { Brackets } from './Brackets';
 import { League } from './League';
 import { MyPath } from './MyPath';
 import { OddsBoard } from './OddsBoard';
+import { PageViews } from './PageViews';
 import { PickGames } from './PickGames';
 import { Standings } from './Standings';
 import type { TeamLookup } from './ui';
@@ -30,17 +32,21 @@ const TABS = [
   { id: 'bracket', label: 'Bracket' },
   { id: 'odds', label: 'Odds' },
   { id: 'league', label: 'League' },
-] as const;
-type Tab = (typeof TABS)[number]['id'];
-
-// The Odds tab is hidden while it is being rebuilt. Set SHOW_ODDS to true to
-// bring it back. Until then, adding ?preview=odds to the address shows it.
-const SHOW_ODDS = false;
-const PREVIEW_PARAM = 'preview';
+] as const satisfies ReadonlyArray<{ id: TabId; label: string }>;
 
 const TEAM_KEY = 'wonk-my-team';
+/** The picks this browser tab last wrote to the address, so a refresh stays quiet. */
+const OWN_PICKS_KEY = 'wonk-own-picks';
 const NO_PICKS: Picks = {};
 const settings = DEFAULT_SETTINGS;
+
+/** "2026-12-01" as "Dec 1". Anything else is shown as written. */
+function shortDate(day: string): string {
+  const date = new Date(`${day}T12:00:00Z`);
+  return Number.isNaN(date.getTime())
+    ? day
+    : date.toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' });
+}
 
 async function copyText(text: string): Promise<boolean> {
   try {
@@ -51,10 +57,13 @@ async function copyText(text: string): Promise<boolean> {
   }
 }
 
-export function App({ data }: { data: LeagueData }) {
-  const [tab, setTab] = useState<Tab>('picks');
-  const [showOdds, setShowOdds] = useState(SHOW_ODDS);
+export function App({ data, showOdds = false }: { data: LeagueData; showOdds?: boolean }) {
+  const [view, setView] = useState<ViewState>(DEFAULT_VIEW);
+  /** The address is only rewritten once it has been read. */
+  const [addressRead, setAddressRead] = useState(false);
+  const tab = view.tab;
   const tabs = TABS.filter((t) => t.id !== 'odds' || showOdds);
+  const show = (change: Partial<ViewState>) => setView((prev) => ({ ...prev, ...change }));
   const [picks, setPicks] = useState<Picks>({});
   const [bracketPicks, setBracketPicks] = useState<BracketPicks>({});
   const [myTeamId, setMyTeamId] = useState<string | null>(null);
@@ -71,7 +80,10 @@ export function App({ data }: { data: LeagueData }) {
   const teams: TeamLookup = useMemo(() => Object.fromEntries(data.teams.map((t) => [t.id, t])), [data.teams]);
   const sortedTeams = useMemo(() => [...data.teams].sort((a, b) => a.name.localeCompare(b.name)), [data.teams]);
   const season = useMemo(() => buildSeason(data), [data]);
-  const strengths = useMemo(() => estimateStrengths(season.baseline, season.open, settings.sigmaBase), [season]);
+  const strengths = useMemo(
+    () => estimateStrengths(season.baseline, season.open, settings.sigmaBase, data.outlook),
+    [season, data.outlook],
+  );
   const official = useMemo(() => buildOfficialSlots(season.playoffGames, strengths, settings), [season, strengths]);
 
   // Reality: no picks applied.
@@ -99,13 +111,15 @@ export function App({ data }: { data: LeagueData }) {
 
   // Percentages need the simulator, which runs in the background.
   const realInput = useMemo(
-    () => ({ key: '', teams: season.baseline, games: realGames, official, settings }),
-    [season, realGames, official],
+    () => ({ key: '', teams: season.baseline, games: realGames, official, settings, outlook: data.outlook }),
+    [season, realGames, official, data.outlook],
   );
   const scenarioInput = useMemo(
     () =>
-      hasPicks ? { key: scenarioKey, teams: season.baseline, games: scenarioGames, official, settings } : null,
-    [hasPicks, scenarioKey, season, scenarioGames, official],
+      hasPicks
+        ? { key: scenarioKey, teams: season.baseline, games: scenarioGames, official, settings, outlook: data.outlook }
+        : null,
+    [hasPicks, scenarioKey, season, scenarioGames, official, data.outlook],
   );
   const realSnapshot = useSimulation(realInput);
   const scenarioSnapshot = useSimulation(scenarioInput);
@@ -121,63 +135,113 @@ export function App({ data }: { data: LeagueData }) {
     };
   }, [table, strengths, official, bracketPicks]);
 
+  // My Path shows the team in the link if there is one, otherwise yours.
+  const pathTeamId = view.pathTeam ?? myTeamId;
   const analysis = useMemo(
-    () => (myTeamId && tab === 'path' ? analyzePaths(season.baseline, realGames, models, myTeamId) : null),
-    [myTeamId, tab, season, realGames, models],
+    () => (pathTeamId && tab === 'path' ? analyzePaths(season.baseline, realGames, models, pathTeamId) : null),
+    [pathTeamId, tab, season, realGames, models],
   );
   const planRow = useMemo(() => {
     if (!analysis?.plan) return undefined;
     const planGames = applyPicks(season.open, analysis.plan.picks);
     const planTable = computeStandings(season.baseline, planGames, models, computeClinch(season.baseline, planGames));
-    return planTable.rows.find((r) => r.teamId === myTeamId);
-  }, [analysis, season, models, myTeamId]);
+    return planTable.rows.find((r) => r.teamId === pathTeamId);
+  }, [analysis, season, models, pathTeamId]);
   const outlook = useMemo(
-    () => (myTeamId ? tiebreakOutlook(season.baseline, realGames, myTeamId) : null),
-    [myTeamId, season, realGames],
+    () => (pathTeamId ? tiebreakOutlook(season.baseline, realGames, pathTeamId) : null),
+    [pathTeamId, season, realGames],
   );
 
-  // After mount: remembered team, shared scenario and the tab in the address bar.
+  const teamIds = useMemo(() => data.teams.map((t) => t.id), [data.teams]);
+
+  /** Reads the screen named after the # in the address. */
+  const readAddress = (prev: ViewState): ViewState => {
+    const next = parseHash(window.location.hash, prev, teamIds);
+    return next.tab === 'odds' && !showOdds ? { ...next, tab: 'picks' } : next;
+  };
+
+  // After mount: remembered team, shared picks and the screen in the address.
   useEffect(() => {
     try {
       const saved = window.localStorage.getItem(TEAM_KEY);
-      if (saved && data.teams.some((t) => t.id === saved)) setMyTeamId(saved);
+      if (saved && teamIds.includes(saved)) setMyTeamId(saved);
     } catch {
       // Storage can be blocked. The team just isn't remembered.
     }
     const encoded = new URLSearchParams(window.location.search).get(STATE_PARAM);
     if (encoded) {
       const decoded = decodeScenario(encoded, season.open, data.teams);
+      let own = false;
+      try {
+        own = window.sessionStorage.getItem(OWN_PICKS_KEY) === encoded;
+      } catch {
+        // Without storage, a refresh shows the message again.
+      }
       if (decoded) {
         setPicks(decoded.picks);
         setBracketPicks(decoded.bracket);
-        showToast('Loaded a shared scenario');
+        if (!own) showToast('Showing the picks from this link');
       } else {
         showToast('That share link couldn’t be read.');
       }
     }
-    const oddsAllowed = SHOW_ODDS || new URLSearchParams(window.location.search).get(PREVIEW_PARAM) === 'odds';
-    setShowOdds(oddsAllowed);
-    const fromHash = () => {
-      const found = TABS.find((t) => `#${t.id}` === window.location.hash && (t.id !== 'odds' || oddsAllowed));
-      setTab(found?.id ?? 'picks');
+    setView(readAddress);
+    setAddressRead(true);
+    const onAddressChange = () => setView(readAddress);
+    window.addEventListener('hashchange', onAddressChange);
+    window.addEventListener('popstate', onAddressChange);
+    return () => {
+      window.removeEventListener('hashchange', onAddressChange);
+      window.removeEventListener('popstate', onAddressChange);
     };
-    fromHash();
-    window.addEventListener('hashchange', fromHash);
-    return () => window.removeEventListener('hashchange', fromHash);
     // Runs once. Later data refreshes must not undo the person's picks.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  /** The address for a screen, carrying the picks so it can be shared as is. */
+  const addressFor = (screen: ViewState): URL => {
+    const url = new URL(window.location.href);
+    if (hasPicks || Object.keys(bracketPicks).length) {
+      url.searchParams.set(STATE_PARAM, encodeScenario(picks, bracketPicks));
+    } else {
+      url.searchParams.delete(STATE_PARAM);
+    }
+    url.hash = formatHash(screen);
+    return url;
+  };
+
+  // The address always matches the screen, so a refresh or a copied address
+  // brings back the same tab, team and picks.
+  useEffect(() => {
+    if (!addressRead) return;
+    const url = addressFor(view.tab === 'path' ? { ...view, pathTeam: pathTeamId } : view);
+    const encoded = url.searchParams.get(STATE_PARAM);
+    try {
+      if (encoded) window.sessionStorage.setItem(OWN_PICKS_KEY, encoded);
+    } catch {
+      // Only affects whether a message shows after a refresh.
+    }
+    if (url.toString() !== window.location.href) window.history.replaceState(window.history.state, '', url);
+    // addressFor reads picks and bracketPicks, which are listed.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [addressRead, view, pathTeamId, picks, bracketPicks, hasPicks]);
+
   useEffect(() => () => window.clearTimeout(toastTimer.current), []);
 
-  const go = (next: Tab) => {
-    setTab(next);
-    window.history.pushState(window.history.state, '', `${window.location.pathname}${window.location.search}#${next}`);
+  const go = (next: TabId) => {
+    const screen: ViewState = { ...view, tab: next };
+    window.history.pushState(
+      window.history.state,
+      '',
+      addressFor(next === 'path' ? { ...screen, pathTeam: pathTeamId } : screen),
+    );
+    setView(screen);
     window.scrollTo({ top: 0 });
   };
 
   const chooseTeam = (id: string) => {
     setMyTeamId(id);
+    show({ pathTeam: id });
     try {
       window.localStorage.setItem(TEAM_KEY, id);
     } catch {
@@ -202,16 +266,10 @@ export function App({ data }: { data: LeagueData }) {
       return next;
     });
 
-  const share = async () => {
-    const url = new URL(window.location.href);
-    url.searchParams.delete(PREVIEW_PARAM);
-    if (hasPicks || Object.keys(bracketPicks).length) {
-      url.searchParams.set(STATE_PARAM, encodeScenario(picks, bracketPicks));
-    } else {
-      url.searchParams.delete(STATE_PARAM);
-    }
-    window.history.replaceState(window.history.state, '', url);
-    if (await copyText(url.toString())) showToast('Link copied');
+  const copyLink = async (screen: ViewState, copied: string) => {
+    const url = addressFor(screen.tab === 'path' ? { ...screen, pathTeam: pathTeamId } : screen);
+    url.searchParams.delete('preview');
+    if (await copyText(url.toString())) showToast(copied);
     else showToast('Copy this link to share:', url.toString());
   };
 
@@ -240,6 +298,7 @@ export function App({ data }: { data: LeagueData }) {
 
   return (
     <>
+      {addressRead && <PageViews screen={formatHash(tab === 'path' ? { ...view, pathTeam: pathTeamId } : view)} />}
       <header className="border-b border-line">
         <div className="mx-auto flex max-w-6xl items-center gap-3 px-3 py-3 sm:px-6">
           <div className="min-w-0 flex-1">
@@ -253,7 +312,7 @@ export function App({ data }: { data: LeagueData }) {
           )}
           <button
             type="button"
-            onClick={share}
+            onClick={() => copyLink(view, 'Link to this screen copied')}
             className="min-h-10 shrink-0 rounded-full bg-raised px-4 text-sm font-semibold"
           >
             Share
@@ -290,8 +349,9 @@ export function App({ data }: { data: LeagueData }) {
           <MyPath
             teamList={sortedTeams}
             teams={teams}
-            teamId={myTeamId}
+            teamId={pathTeamId}
             onChooseTeam={chooseTeam}
+            onCopyLink={() => copyLink(view, 'Path link copied')}
             standings={realTable}
             clinch={realClinch}
             sim={realSim}
@@ -317,6 +377,10 @@ export function App({ data }: { data: LeagueData }) {
 
         {tab === 'bracket' && (
           <Brackets
+            bracket={view.bracket}
+            week={view.bracketWeek}
+            onBracket={(bracket) => show({ bracket })}
+            onWeek={(bracketWeek) => show({ bracketWeek })}
             results={brackets}
             teams={teams}
             myTeamId={myTeamId}
@@ -350,7 +414,23 @@ export function App({ data }: { data: LeagueData }) {
         )}
 
         {tab === 'league' && (
-          <League data={data} teams={teams} sim={realSim} clinch={realClinch} myTeamId={myTeamId} />
+          <League
+            data={data}
+            teams={teams}
+            sim={realSim}
+            clinch={realClinch}
+            myTeamId={myTeamId}
+            view={view.league}
+            onView={(league) => show({ league })}
+            resultsWeek={view.resultsWeek}
+            onResultsWeek={(resultsWeek) => show({ resultsWeek })}
+          />
+        )}
+        {data.outlook && (tab !== 'league' || view.league === 'money') && (
+          <p className="pt-2 text-xs text-muted">
+            Projections use each team’s season scoring plus its roster, with byes and injury tags as of{' '}
+            {shortDate(data.outlook.asOf)}.
+          </p>
         )}
       </main>
 

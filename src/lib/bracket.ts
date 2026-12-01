@@ -5,6 +5,7 @@
 import {
   officialSlotProb,
   SLOTS,
+  SLOT_WEEK,
   type BracketId,
   type OfficialSlots,
   type Slot,
@@ -146,7 +147,7 @@ export function computeBracket(
             ? 1
             : 0
           : (officialSlotProb(official, bracket, slot, seeds[top], seeds[bottom]) ??
-            playoffWinProb(strengths[seeds[top]], strengths[seeds[bottom]], settings.sigmaBase));
+            playoffWinProb(strengths[seeds[top]], strengths[seeds[bottom]], settings.sigmaBase, SLOT_WEEK[slot]));
       for (const [winner, p] of [
         [top, pTop],
         [bottom, 1 - pTop],

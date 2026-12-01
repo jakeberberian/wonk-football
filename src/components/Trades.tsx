@@ -30,9 +30,9 @@ function verdict(trade: Trade, teams: TeamLookup): { headline: string; note: str
   // Say so when the draft picks change the answer.
   const onPlayers = first.edge!.players >= second.edge!.players ? first : second;
   const gap = onPlayers.edge!.players;
-  const picksMatter = gap >= 1 && (even || onPlayers !== ahead);
+  const picksMatter = gap >= 10 && (even || onPlayers !== ahead);
   const note = picksMatter
-    ? `The draft picks matter here. On players alone, ${teams[onPlayers.teamId]?.name} is ahead by ${gap.toFixed(1)}.`
+    ? `The draft picks matter here. On players alone, ${teams[onPlayers.teamId]?.name} is ahead by about ${Math.round(gap)} points this season.`
     : null;
   return { headline, note };
 }
@@ -132,8 +132,9 @@ export function Trades({ trades, teams }: { trades: readonly Trade[]; teams: Tea
           <li>Players are scored from NFL box scores using this league’s scoring.</li>
           <li>Each player’s rating leans on recent games, with some weight on last season.</li>
           <li>A player is worth how far he rates above a typical free replacement, adjusted for recent missed games.</li>
-          <li>Draft picks count at half value because they pay off later. That is a judgment call.</li>
-          <li>A B means the sides are within a point a week. A means a win by 2.5 or more.</li>
+          <li>Players count for the weeks left this season when the trade was made.</li>
+          <li>Draft picks count for a full season next year, at half value. The half is a judgment call.</li>
+          <li>A B means the sides are within 10 expected points. An A- or better means a win by 25 or more.</li>
           <li>Grades don’t know either roster’s needs or any injury news.</li>
         </ul>
       </details>

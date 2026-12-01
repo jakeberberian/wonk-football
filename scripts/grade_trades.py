@@ -14,10 +14,12 @@ import numpy as np, pandas as pd
 HALF_LIFE, PRIOR_GAMES, LAST_YEAR_WEIGHT = 6, 4, 0.5
 # Last starter at each position in a 12-team league with two flex spots.
 DEMAND = {'QB': 12, 'RB': 34, 'WR': 36, 'TE': 14}
-# A future pick, in the same "points a week over a free replacement" units.
-PICK_TOP, PICK_FADE, PICK_NEXT_YEAR = 7.0, 4.0, 0.5
-# Smallest edge, in points a week, for each grade.
-GRADES = [(6, 'A+'), (4, 'A'), (2.5, 'A-'), (1, 'B+'), (-1, 'B'), (-2.5, 'B-'), (-4, 'C+'), (-6, 'C'), (-math.inf, 'D')]
+# A future pick, in the same "points a week over a free replacement" units. It
+# pays off over PICK_WEEKS next season and counts at PICK_NEXT_YEAR of that.
+PICK_TOP, PICK_FADE, PICK_NEXT_YEAR, PICK_WEEKS = 7.0, 4.0, 0.5, 16
+LAST_FANTASY_WEEK = 17
+# By the size of the gap in expected points: (below this, winner, loser).
+GRADES = [(10, 'B', 'B'), (25, 'B+', 'B-'), (40, 'A-', 'C+'), (60, 'A', 'C'), (math.inf, 'A+', 'D')]
 
 def load(path):
     d = pd.read_csv(path, low_memory=False)
@@ -45,6 +47,7 @@ def main(trades_path, stats_dir, season, out_path):
     games = pd.read_csv(f'{stats_dir}/games.csv', low_memory=False)
     games = games[(games.season == season) & (games.game_type == 'REG')]
     date_of = {(t, r.week): r.gameday for r in games.itertuples() for t in (r.home_team, r.away_team)}
+    sunday = games[games.weekday == 'Sunday'].groupby('week').gameday.max()
     through = int(now.week.max())
     rep = replacement(now, 6)
     last_avg = last.groupby('player_id').pts.agg(['mean', 'size'])
@@ -84,7 +87,7 @@ def main(trades_path, stats_dir, season, out_path):
             out['note'] = f'Played {played} of last {len(team_weeks)}'
         return out
 
-    pick_value = lambda r: PICK_TOP * math.exp(-(r - 1) / PICK_FADE) * PICK_NEXT_YEAR
+    pick_value = lambda r: PICK_TOP * math.exp(-(r - 1) / PICK_FADE)
     results = []
     for trade in json.load(open(trades_path)):
         sides = []
@@ -94,11 +97,15 @@ def main(trades_path, stats_dir, season, out_path):
             sides.append({'teamId': s['teamId'], 'receives': s['receives'], 'players': players,
                           'playerValue': sum(p['value'] for p in players), 'pickValue': sum(map(pick_value, picks))})
         assert len(sides) == 2, 'two-team trades only'
+        # Players only count for the weeks left when the trade was made.
+        weeks_left = sum(1 for w, day in sunday.items() if w <= LAST_FANTASY_WEEK and day > trade['date'])
         for me, them in (sides, sides[::-1]):
-            d_players, d_picks = me['playerValue'] - them['playerValue'], me['pickValue'] - them['pickValue']
-            me['edge'] = {'players': round(d_players, 1), 'picks': round(d_picks, 1),
-                          'total': round(d_players + d_picks, 1)}
-            me['grade'] = next(g for floor, g in GRADES if me['edge']['total'] >= floor)
+            d_players = (me['playerValue'] - them['playerValue']) * weeks_left
+            d_picks = (me['pickValue'] - them['pickValue']) * PICK_WEEKS * PICK_NEXT_YEAR
+            total = round(d_players + d_picks)
+            me['edge'] = {'players': round(d_players), 'picks': round(d_picks), 'total': total}
+            winner, loser = next((w, l) for limit, w, l in GRADES if abs(total) < limit)
+            me['grade'] = winner if total >= 0 else loser
         for s in sides:
             del s['playerValue'], s['pickValue']
             s['throughWeek'] = through

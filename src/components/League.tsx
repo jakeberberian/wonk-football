@@ -1,15 +1,14 @@
 'use client';
 
-import { Fragment, useState } from 'react';
+import { Fragment } from 'react';
 import { formatMoney, formatOdds, formatPoints, formatRecord } from '../lib/format';
 import { highlights, luckTable } from '../lib/history';
 import { ENTRY_FEE, PAYOUTS, PUNISHMENT, TEAM_COUNT } from '../lib/rules';
 import type { ClinchInfo, SimulationResult } from '../lib/simulator';
 import type { Game, LeagueData } from '../lib/types';
+import type { LeagueView } from '../lib/viewState';
 import { Trades } from './Trades';
 import { Heading, Section, Segmented, Versus, type TeamLookup } from './ui';
-
-type View = 'money' | 'season' | 'trades';
 
 function Money({
   sim,
@@ -78,10 +77,22 @@ function Money({
   );
 }
 
-function Season({ data, teams, myTeamId }: { data: LeagueData; teams: TeamLookup; myTeamId: string | null }) {
+function Season({
+  data,
+  teams,
+  myTeamId,
+  chosenWeek,
+  onWeek,
+}: {
+  data: LeagueData;
+  teams: TeamLookup;
+  myTeamId: string | null;
+  chosenWeek: number | null;
+  onWeek: (week: number) => void;
+}) {
   const finals = data.games.filter((g) => g.status === 'final');
   const weeks = [...new Set(finals.map((g) => g.week))].sort((a, b) => b - a);
-  const [week, setWeek] = useState(weeks[0]);
+  const week = chosenWeek !== null && weeks.includes(chosenWeek) ? chosenWeek : weeks[0];
   const rows = luckTable(data.teams, data.games);
   /** Winner on the left. */
   const line = (g: Game) =>
@@ -155,7 +166,7 @@ function Season({ data, teams, myTeamId }: { data: LeagueData; teams: TeamLookup
                 <span className="sr-only">Week</span>
                 <select
                   value={week}
-                  onChange={(e) => setWeek(Number(e.target.value))}
+                  onChange={(e) => onWeek(Number(e.target.value))}
                   className="min-h-9 rounded-lg bg-raised px-2 text-sm font-semibold"
                 >
                   {weeks.map((w) => (
@@ -207,20 +218,27 @@ export function League({
   sim,
   clinch,
   myTeamId,
+  view,
+  onView,
+  resultsWeek,
+  onResultsWeek,
 }: {
   data: LeagueData;
   teams: TeamLookup;
   sim: SimulationResult | null;
   clinch: Record<string, ClinchInfo>;
   myTeamId: string | null;
+  view: LeagueView;
+  onView: (next: LeagueView) => void;
+  resultsWeek: number | null;
+  onResultsWeek: (week: number) => void;
 }) {
-  const [view, setView] = useState<View>('money');
   return (
     <div className="mx-auto max-w-2xl space-y-6">
       <Segmented
         label="League section"
         value={view}
-        onChange={setView}
+        onChange={onView}
         options={[
           { value: 'money', label: 'Money' },
           { value: 'season', label: 'Season' },
@@ -228,7 +246,9 @@ export function League({
         ]}
       />
       {view === 'money' && <Money sim={sim} clinch={clinch} teams={teams} myTeamId={myTeamId} />}
-      {view === 'season' && <Season data={data} teams={teams} myTeamId={myTeamId} />}
+      {view === 'season' && (
+        <Season data={data} teams={teams} myTeamId={myTeamId} chosenWeek={resultsWeek} onWeek={onResultsWeek} />
+      )}
       {view === 'trades' && <Trades trades={data.trades} teams={teams} />}
     </div>
   );

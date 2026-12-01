@@ -41,7 +41,7 @@ export interface TradeSide {
   receives: string[];
   /** The rest is filled in by scripts/grade_trades.py. */
   grade?: string;
-  /** This side's advantage, in points a week over free replacements. */
+  /** This side's advantage, in expected points over free replacements. */
   edge?: { players: number; picks: number; total: number };
   players?: TradedPlayer[];
   throughWeek?: number;
@@ -55,12 +55,30 @@ export interface Trade {
   sides: TradeSide[];
 }
 
+/**
+ * What current rosters say about coming weeks, built outside the app by
+ * scripts/project_rosters.py. Points only, no player or manager names.
+ */
+export interface RosterOutlook {
+  /** The day the rosters were read, e.g. "2026-12-01". */
+  asOf: string;
+  /** How much of a team's baseline comes from its scores. The rest is its roster. */
+  historyWeight: number;
+  /**
+   * roster: a healthy lineup, in points a week above the average team.
+   * weeks: how far each week's lineup is from that team's healthy one
+   * (byes, injuries and, where lines are posted, the NFL matchups).
+   */
+  teams: Record<string, { roster: number; weeks: Record<string, number> }>;
+}
+
 export interface LeagueData {
   /** Short note such as "Through Week 12". */
   updatedLabel: string;
   teams: TeamInfo[];
   games: Game[];
   trades: Trade[];
+  outlook?: RosterOutlook;
   /** True when the app is showing the made-up demo league. */
   isSample: boolean;
 }

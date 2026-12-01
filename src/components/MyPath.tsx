@@ -38,6 +38,7 @@ export function MyPath({
   outlook,
   hasPicks,
   onTryScenario,
+  onCopyLink,
 }: {
   teamList: readonly TeamInfo[];
   teams: TeamLookup;
@@ -54,6 +55,8 @@ export function MyPath({
   outlook: TiebreakOutlook | null;
   hasPicks: boolean;
   onTryScenario: () => void;
+  /** Copies a link that opens this team's path. */
+  onCopyLink: () => void;
 }) {
   if (!teamId || !analysis || !outlook) {
     return (
@@ -103,7 +106,16 @@ export function MyPath({
 
   return (
     <div className="mx-auto max-w-2xl space-y-6">
-      <TeamSelect teams={teamList} value={teamId} onChange={onChooseTeam} />
+      <div className="space-y-2">
+        <TeamSelect teams={teamList} value={teamId} onChange={onChooseTeam} />
+        <button
+          type="button"
+          onClick={onCopyLink}
+          className="min-h-11 w-full rounded-full bg-raised px-4 text-sm font-bold"
+        >
+          Copy link to this path
+        </button>
+      </div>
       {hasPicks && (
         <p className="text-sm text-muted">This page uses real results only. Your picks don’t change it.</p>
       )}

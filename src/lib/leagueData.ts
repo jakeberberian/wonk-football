@@ -6,7 +6,7 @@
  */
 import { SAMPLE_LEAGUE } from '../data/sampleLeague';
 import { validateLeague } from './season';
-import type { Game, LeagueData, TeamInfo, Trade, TradeSide, TradedPlayer } from './types';
+import type { Game, LeagueData, RosterOutlook, TeamInfo, Trade, TradeSide, TradedPlayer } from './types';
 
 /** How often the live site checks for new scores, in seconds. */
 export const REFRESH_SECONDS = 60;
@@ -31,6 +31,20 @@ function isGame(value: unknown): value is Game {
     (value.status === 'upcoming' || value.status === 'live' || value.status === 'final') &&
     isNumber(value.scoreA) &&
     isNumber(value.scoreB)
+  );
+}
+
+/** The outlook is optional. Anything incomplete is ignored rather than half used. */
+export function isOutlook(value: unknown, teamIds: readonly string[]): value is RosterOutlook {
+  if (!isObject(value) || !isText(value.asOf) || !isNumber(value.historyWeight)) return false;
+  if (value.historyWeight < 0 || value.historyWeight > 1) return false;
+  const teams = value.teams;
+  return (
+    isObject(teams) &&
+    teamIds.every((id) => {
+      const t = teams[id];
+      return isObject(t) && isNumber(t.roster) && isObject(t.weeks) && Object.values(t.weeks).every(isNumber);
+    })
   );
 }
 
@@ -95,6 +109,7 @@ export function parseLeague(value: unknown): LeagueData {
     teams,
     games: cleaned,
     trades,
+    outlook: isOutlook(value.outlook, teams.map((t) => t.id)) ? value.outlook : undefined,
     isSample: false,
   };
 }

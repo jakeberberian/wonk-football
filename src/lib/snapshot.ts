@@ -1,6 +1,6 @@
 import type { OfficialSlots } from './bracketShape';
 import { simulateSeason, type ModelSettings, type ResolvedGame, type SimulationResult } from './simulator';
-import type { BaselineTeam } from './types';
+import type { BaselineTeam, RosterOutlook } from './types';
 
 export interface SimulationInput {
   /** Identifies the scenario, so the screen knows whether odds are current. */
@@ -9,6 +9,7 @@ export interface SimulationInput {
   games: ResolvedGame[];
   official: OfficialSlots;
   settings: ModelSettings;
+  outlook?: RosterOutlook;
 }
 
 export interface Snapshot {
@@ -26,6 +27,6 @@ export interface SimulationResponse {
   snapshot: Snapshot;
 }
 
-export function computeSnapshot({ key, teams, games, official, settings }: SimulationInput): Snapshot {
-  return { key, simulation: simulateSeason(teams, games, settings, { official }) };
+export function computeSnapshot({ key, teams, games, official, settings, outlook }: SimulationInput): Snapshot {
+  return { key, simulation: simulateSeason(teams, games, settings, { official, outlook }) };
 }

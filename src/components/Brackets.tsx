@@ -1,9 +1,10 @@
 'use client';
 
-import { Fragment, useState } from 'react';
+import { Fragment } from 'react';
 import type { BracketGame, BracketPicks, BracketResult, Contender } from '../lib/bracket';
 import { SLOT_WEEK, type BracketId, type Slot, type SlotId } from '../lib/bracketShape';
 import { formatOdds, formatPoints } from '../lib/format';
+import type { BracketWeek } from '../lib/viewState';
 import { PAYOUTS, PUNISHMENT } from '../lib/rules';
 import { Heading, QuietButton, Section, Segmented, type TeamLookup } from './ui';
 
@@ -144,6 +145,10 @@ const CONNECTORS = [
 ] as const;
 
 export function Brackets({
+  bracket,
+  week,
+  onBracket,
+  onWeek,
   results,
   teams,
   myTeamId,
@@ -152,6 +157,10 @@ export function Brackets({
   onPick,
   onReset,
 }: {
+  bracket: BracketId;
+  week: BracketWeek;
+  onBracket: (next: BracketId) => void;
+  onWeek: (next: BracketWeek) => void;
   results: Record<BracketId, BracketResult>;
   teams: TeamLookup;
   myTeamId: string | null;
@@ -160,8 +169,6 @@ export function Brackets({
   onPick: (id: SlotId, teamId: string | undefined) => void;
   onReset: (bracket: BracketId) => void;
 }) {
-  const [bracket, setBracket] = useState<BracketId>('playoff');
-  const [week, setWeek] = useState<'15' | '16' | '17'>('15');
   const result = results[bracket];
   const copy = BRACKET_COPY[bracket];
   const champion = result.games.final.winner;
@@ -201,7 +208,7 @@ export function Brackets({
             <Segmented
               label="Bracket"
               value={bracket}
-              onChange={setBracket}
+              onChange={onBracket}
               options={[
                 { value: 'playoff', label: 'Playoffs' },
                 { value: 'consolation', label: 'Consolation' },
@@ -269,7 +276,7 @@ export function Brackets({
           <Segmented
             label="Week"
             value={week}
-            onChange={setWeek}
+            onChange={onWeek}
             options={[
               { value: '15', label: 'Week 15' },
               { value: '16', label: 'Week 16' },

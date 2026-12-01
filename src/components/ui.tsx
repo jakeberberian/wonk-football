@@ -52,11 +52,14 @@ export function Segmented<T extends string>({
   options,
   value,
   onChange,
+  compact = false,
 }: {
   label: string;
   options: ReadonlyArray<{ value: T; label: string }>;
   value: T;
   onChange: (next: T) => void;
+  /** Tighter sides, for five choices on a phone. */
+  compact?: boolean;
 }) {
   return (
     <div role="group" aria-label={label} className="flex border-b border-line">
@@ -66,7 +69,7 @@ export function Segmented<T extends string>({
           type="button"
           aria-pressed={o.value === value}
           onClick={() => onChange(o.value)}
-          className={`-mb-px min-h-10 flex-1 whitespace-nowrap border-b-2 px-3 text-sm font-semibold ${
+          className={`-mb-px min-h-10 flex-auto whitespace-nowrap border-b-2 text-sm font-semibold ${compact ? 'px-0.5 sm:px-3' : 'basis-0 px-3'} ${
             o.value === value ? 'border-accent text-ink' : 'border-transparent text-muted hover:text-ink'
           }`}
         >

@@ -20,9 +20,9 @@ import type { LeagueData, Side } from '../lib/types';
 import { Brackets } from './Brackets';
 import { League } from './League';
 import { MyPath } from './MyPath';
-import { OddsBoard } from './OddsBoard';
 import { PageViews } from './PageViews';
 import { PickGames } from './PickGames';
+import { Sportsbook } from './Sportsbook';
 import { Standings } from './Standings';
 import type { TeamLookup } from './ui';
 
@@ -30,7 +30,7 @@ const TABS = [
   { id: 'picks', label: 'Picks' },
   { id: 'path', label: 'My Path' },
   { id: 'bracket', label: 'Bracket' },
-  { id: 'odds', label: 'Odds' },
+  { id: 'odds', label: 'Sportsbook' },
   { id: 'league', label: 'League' },
 ] as const satisfies ReadonlyArray<{ id: TabId; label: string }>;
 
@@ -79,6 +79,10 @@ export function App({ data, showOdds = false }: { data: LeagueData; showOdds?: b
 
   const teams: TeamLookup = useMemo(() => Object.fromEntries(data.teams.map((t) => [t.id, t])), [data.teams]);
   const sortedTeams = useMemo(() => [...data.teams].sort((a, b) => a.name.localeCompare(b.name)), [data.teams]);
+  const managerList = useMemo(
+    () => [...data.teams].sort((a, b) => a.manager.localeCompare(b.manager)),
+    [data.teams],
+  );
   const season = useMemo(() => buildSeason(data), [data]);
   const strengths = useMemo(
     () => estimateStrengths(season.baseline, season.open, settings.sigmaBase, data.outlook),
@@ -403,13 +407,15 @@ export function App({ data, showOdds = false }: { data: LeagueData; showOdds?: b
         )}
 
         {tab === 'odds' && (
-          <OddsBoard
-            games={[...season.open, ...season.playoffGames]}
+          <Sportsbook
+            games={data.games}
             models={{ ...models, ...modelGames(season.playoffGames, strengths, settings) }}
             sim={realSim}
-            clinch={realClinch}
+            records={records}
             teams={teams}
+            teamList={managerList}
             myTeamId={myTeamId}
+            onToast={showToast}
           />
         )}
 

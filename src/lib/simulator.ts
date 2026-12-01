@@ -388,8 +388,26 @@ export interface OwnPath {
   playoff: number;
 }
 
+/** Chances behind the season specials. */
+export interface SeasonSpecials {
+  /** Most regular-season points, by team. */
+  pointsLeader: Record<string, number>;
+  /** The 6th and 7th seeds finish with the same record. */
+  cutOnPoints: number;
+  /** A team with 8 or more wins misses the playoffs. */
+  eightWinsMisses: number;
+  topSeedWinsTitle: number;
+  /** The 5 or 6 seed wins the title. */
+  lowSeedWinsTitle: number;
+  /** Neither of the top two seeds reaches the title game. */
+  noByeTeamInFinal: number;
+  /** Title game pairings, most likely first. Ids are in id order. */
+  finals: Array<{ teamIds: [string, string]; p: number }>;
+}
+
 export interface SimulationResult {
   iterations: number;
+  season: SeasonSpecials;
   teams: Record<string, TeamOdds>;
   games: GameSamples[];
   ownPaths: Record<string, OwnPath[]>;
@@ -480,6 +498,13 @@ export function simulateSeason(
   };
   const byWeek = new Map([15, 16, 17].map((week) => [week, beatsInWeek(week)]));
   const beats = Object.fromEntries(SLOTS.map((slot) => [slot, byWeek.get(SLOT_WEEK[slot])!]));
+  const pointsLeader = new Float64Array(n);
+  const finals = new Float64Array(n * n);
+  let cutOnPoints = 0;
+  let eightWinsMisses = 0;
+  let topSeedWinsTitle = 0;
+  let lowSeedWinsTitle = 0;
+  let noByeTeamInFinal = 0;
   const playoffRng = new Rng(seed, 'playoffs');
   const hasOfficial = Object.keys(official).length > 0;
 
@@ -566,7 +591,16 @@ export function simulateSeason(
       seedCounts[t * n + r] += 1;
     }
 
+    let leader = 0;
+    for (let i = 1; i < n; i++) if (pf[i] > pf[leader]) leader = i;
+    pointsLeader[leader]++;
+    // The best team left out is the 7th seed. Wins are counted in halves.
+    if (halfWins[order[PLAYOFF_SPOTS - 1]] === halfWins[order[PLAYOFF_SPOTS]]) cutOnPoints++;
+    if (halfWins[order[PLAYOFF_SPOTS]] >= 16) eightWinsMisses++;
+
     // Championship and consolation brackets. Positions are seeds (0 = #1 seed).
+    let champion = 0;
+    let runnerUp = 0;
     BRACKET_IDS.forEach((bracket, b) => {
       playBracket(
         b * PLAYOFF_SPOTS,
@@ -579,9 +613,15 @@ export function simulateSeason(
         },
         (position, place) => {
           placeCounts[order[position] * n + place] += 1;
+          if (place === 0) champion = position;
+          else if (place === 1) runnerUp = position;
         },
       );
     });
+    if (champion === 0) topSeedWinsTitle++;
+    if (champion === 4 || champion === 5) lowSeedWinsTitle++;
+    if (champion >= BYE_SPOTS && runnerUp >= BYE_SPOTS) noByeTeamInFinal++;
+    finals[Math.min(order[champion], order[runnerUp]) * n + Math.max(order[champion], order[runnerUp])]++;
 
     for (let i = 0; i < n; i++) {
       const list = ownGames[i];
@@ -658,7 +698,25 @@ export function simulateSeason(
     };
   });
 
-  return { iterations, teams: teamOdds, games: gameSamples, ownPaths };
+  const pairs: SeasonSpecials['finals'] = [];
+  for (let i = 0; i < n; i++) {
+    for (let j = 0; j < n; j++) {
+      if (!finals[i * n + j]) continue;
+      const [first, second] = [teams[i].id, teams[j].id].sort();
+      pairs.push({ teamIds: [first, second], p: finals[i * n + j] / iterations });
+    }
+  }
+  const specials: SeasonSpecials = {
+    pointsLeader: Object.fromEntries(teams.map((t, i) => [t.id, pointsLeader[i] / iterations])),
+    cutOnPoints: cutOnPoints / iterations,
+    eightWinsMisses: eightWinsMisses / iterations,
+    topSeedWinsTitle: topSeedWinsTitle / iterations,
+    lowSeedWinsTitle: lowSeedWinsTitle / iterations,
+    noByeTeamInFinal: noByeTeamInFinal / iterations,
+    finals: pairs.sort((x, y) => y.p - x.p || x.teamIds.join().localeCompare(y.teamIds.join())),
+  };
+
+  return { iterations, season: specials, teams: teamOdds, games: gameSamples, ownPaths };
 }
 
 export interface RootingRow {

@@ -1,0 +1,143 @@
+'use client';
+
+import { describeBet, type Bet, type BookState } from '../../lib/book';
+import { formatPrice } from '../../lib/odds';
+import type { Game } from '../../lib/types';
+import { Heading, Section, type TeamLookup } from '../ui';
+import { bucks, ResultPill } from './parts';
+
+function Slip({ bet, games, teams, who }: { bet: Bet; games: readonly Game[]; teams: TeamLookup; who?: string }) {
+  const { title, detail } = describeBet(bet, bet.week, games, (id) => teams[id].name);
+  const outcome =
+    bet.result === 'open'
+      ? `returns ${bucks(bet.returns)}`
+      : bet.result === 'won'
+        ? `paid ${bucks(bet.paid)}`
+        : bet.result === 'void'
+          ? 'stake returned'
+          : `lost ${bucks(bet.stake)}`;
+  return (
+    <li className="flex items-start gap-3 border-t border-line py-2" data-bet={bet.id}>
+      <div className="min-w-0 flex-1">
+        {who && <p className="text-xs font-bold text-accent">{who}</p>}
+        <p className="text-sm font-bold leading-tight">{title}</p>
+        <p className="text-xs text-muted">{detail}</p>
+        <p className="text-xs tabular-nums text-muted">
+          {bucks(bet.stake)} at {formatPrice(bet.price)} · {outcome}
+        </p>
+      </div>
+      <ResultPill result={bet.result} />
+    </li>
+  );
+}
+
+export function MyBets({ state, games, teams }: { state: BookState; games: readonly Game[]; teams: TeamLookup }) {
+  const me = state.me;
+  if (!me) return <p className="text-sm">Sign in above to see your bets.</p>;
+  const open = me.bets.filter((b) => b.result === 'open');
+  const settled = me.bets.filter((b) => b.result !== 'open');
+  const atRisk = open.reduce((sum, b) => sum + b.stake, 0);
+  const net = settled.reduce((sum, b) => sum + b.paid - b.stake, 0);
+  return (
+    <div className="space-y-6">
+      <dl className="grid grid-cols-2 gap-3">
+        <div className="rounded-xl bg-card p-3">
+          <dt className="text-xs text-muted">Riding on open bets</dt>
+          <dd className="text-xl font-extrabold tabular-nums">{bucks(atRisk)}</dd>
+        </div>
+        <div className="rounded-xl bg-card p-3">
+          <dt className="text-xs text-muted">Won or lost so far</dt>
+          <dd className={`text-xl font-extrabold tabular-nums ${net > 0 ? 'text-in' : net < 0 ? 'text-bad' : ''}`}>
+            {net > 0 ? '+' : net < 0 ? '−' : ''}
+            {bucks(Math.abs(Math.round(net * 100) / 100))}
+          </dd>
+        </div>
+      </dl>
+      <Section>
+        <Heading title="Open bets" />
+        {open.length ? (
+          <ul>
+            {open.map((b) => (
+              <Slip key={b.id} bet={b} games={games} teams={teams} />
+            ))}
+          </ul>
+        ) : (
+          <p className="text-sm text-muted">No open bets. Tap any price to make one.</p>
+        )}
+      </Section>
+      {settled.length > 0 && (
+        <Section>
+          <Heading title="Settled" />
+          <ul>
+            {settled.map((b) => (
+              <Slip key={b.id} bet={b} games={games} teams={teams} />
+            ))}
+          </ul>
+        </Section>
+      )}
+    </div>
+  );
+}
+
+export function Leaders({ state, games, teams }: { state: BookState; games: readonly Game[]; teams: TeamLookup }) {
+  const { bankroll } = state.settings;
+  const rows = state.leaderboard;
+  const weeks = [...new Set(state.revealed.map((b) => b.week))].sort((a, b) => b - a);
+  return (
+    <div className="space-y-6">
+      <Section>
+        <Heading
+          title="Leaderboard"
+          hint="Most Wonk Bucks after Week 17 picks their Week 1 opponent. Open bets count at what was staked."
+        />
+        <ol>
+          {rows.map((r) => {
+            const rank = 1 + rows.filter((o) => o.total > r.total).length;
+            const joined = state.claimed.includes(r.teamId);
+            const record = `${r.won} won, ${r.lost} lost${r.open ? `, ${r.open} open` : ''}`;
+            return (
+              <li
+                key={r.teamId}
+                data-leader={r.teamId}
+                className={`grid grid-cols-[1.75rem_minmax(0,1fr)_auto] items-center gap-2 border-t border-line py-2 ${
+                  state.me?.teamId === r.teamId ? 'bg-accent-soft' : ''
+                }`}
+              >
+                <span className="pl-1 text-sm font-bold tabular-nums">{rank}</span>
+                <span className="min-w-0">
+                  <span className="block truncate text-sm font-bold">{teams[r.teamId].name}</span>
+                  <span className="block text-xs text-muted">
+                    {r.won + r.lost + r.open ? record : joined ? 'No bets yet' : 'Not signed up'}
+                  </span>
+                </span>
+                <span
+                  className={`pr-1 text-sm font-extrabold tabular-nums ${
+                    r.total > bankroll ? 'text-in' : r.total < bankroll ? 'text-bad' : ''
+                  }`}
+                >
+                  {bucks(r.total)}
+                </span>
+              </li>
+            );
+          })}
+        </ol>
+      </Section>
+      <Section>
+        <Heading title="Everyone’s bets" hint="A week’s bets show up here once its betting closes." />
+        {!weeks.length && <p className="text-sm text-muted">Nothing to show yet.</p>}
+        {weeks.map((week) => (
+          <details key={week} open={week === weeks[0]}>
+            <summary className="min-h-10 py-2 text-sm font-bold">Week {week}</summary>
+            <ul>
+              {state.revealed
+                .filter((b) => b.week === week)
+                .map((b) => (
+                  <Slip key={b.id} bet={b} games={games} teams={teams} who={teams[b.teamId].name} />
+                ))}
+            </ul>
+          </details>
+        ))}
+      </Section>
+    </div>
+  );
+}

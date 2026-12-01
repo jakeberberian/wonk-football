@@ -1,0 +1,627 @@
+-- The sportsbook: play money only. Structure and settings, no league data.
+--
+-- Every rule that matters is enforced here, not in the browser:
+--   * prices come from a board the commissioner posted, never from the bettor
+--   * betting stops at the week's first kickoff, or as soon as any game changes
+--   * balances, stake limits and own-team rules are checked inside one lock
+--   * results are worked out from the final scores each time they're read
+-- The tables are closed to public keys. Only the `book` Edge Function (service
+-- role) may call book_api().
+
+create extension if not exists pgcrypto with schema extensions;
+
+-- First NFL kickoff of each week (public schedule). Betting closes then.
+create table public.book_weeks (
+  week int primary key check (week between 1 and 17),
+  closes_at timestamptz not null
+);
+
+insert into public.book_weeks (week, closes_at) values
+  (13, '2026-12-03 20:15 America/New_York'),
+  (14, '2026-12-10 20:15 America/New_York'),
+  (15, '2026-12-17 20:15 America/New_York'),
+  (16, '2026-12-24 20:15 America/New_York'),
+  (17, '2026-12-31 20:15 America/New_York');
+
+create table public.book_accounts (
+  team_id text primary key references public.teams (id),
+  pin_hash text not null,
+  failed int not null default 0,
+  locked_until timestamptz,
+  created_at timestamptz not null default now()
+);
+
+-- A signed-in device. Only a hash of its token is kept.
+create table public.book_sessions (
+  token_hash text primary key,
+  team_id text not null references public.book_accounts (team_id) on delete cascade,
+  created_at timestamptz not null default now()
+);
+
+-- A posted set of prices.
+create table public.book_boards (
+  id bigint generated always as identity primary key,
+  week int not null references public.book_weeks (week),
+  game_ids text[] not null,
+  -- Fingerprint of every game when posted. Any change closes the board.
+  stamp text not null,
+  lines jsonb not null,
+  posted_at timestamptz not null default now()
+);
+
+create table public.book_bets (
+  id bigint generated always as identity primary key,
+  team_id text not null references public.teams (id),
+  board_id bigint not null references public.book_boards (id),
+  week int not null,
+  market text not null,
+  game_id text references public.games (id),
+  pick text not null,
+  line numeric(6, 2),
+  price int not null check (abs(price) between 100 and 10000),
+  stake int not null check (stake > 0),
+  -- Other people see a bet once its board has closed.
+  closes_at timestamptz not null,
+  -- For the commissioner to cancel an obvious pricing mistake.
+  voided boolean not null default false,
+  placed_at timestamptz not null default now()
+);
+
+create index book_bets_team_idx on public.book_bets (team_id);
+create index book_bets_board_idx on public.book_bets (board_id);
+create index book_bets_game_idx on public.book_bets (game_id);
+create index book_sessions_team_idx on public.book_sessions (team_id);
+create index book_boards_week_idx on public.book_boards (week);
+
+alter table public.book_weeks enable row level security;
+alter table public.book_accounts enable row level security;
+alter table public.book_sessions enable row level security;
+alter table public.book_boards enable row level security;
+alter table public.book_bets enable row level security;
+revoke all on public.book_weeks, public.book_accounts, public.book_sessions, public.book_boards, public.book_bets
+  from anon, authenticated;
+
+insert into public.league_info (key, value) values
+  ('book', '{"commissioner": "t01", "bankroll": 1000, "maxStake": 250, "maxPropStake": 100}')
+on conflict (key) do nothing;
+
+create or replace function public.book_stamp() returns text
+language sql stable set search_path = public as $$
+  select md5(coalesce(string_agg(
+    concat_ws('|', id, week, team_a, team_b, status, score_a, score_b, slot), ';' order by id), ''))
+  from games;
+$$;
+
+create or replace function public.book_next_week() returns int
+language sql stable set search_path = public as $$
+  select min(week) from games where status <> 'final';
+$$;
+
+-- Seeds from finished regular-season games: record, then total points.
+create or replace function public.book_standings()
+returns table (team text, place int, wins int, half_wins int, points numeric)
+language sql stable set search_path = public as $$
+  select t.team,
+         (row_number() over (order by sum(t.half_wins) desc, sum(t.pts) desc, t.team))::int,
+         (count(*) filter (where t.half_wins = 2))::int,
+         sum(t.half_wins)::int,
+         sum(t.pts)
+  from (
+    select team_a as team,
+           case when status = 'final' then score_a else 0 end as pts,
+           case when status <> 'final' then 0 when score_a > score_b then 2 when score_a = score_b then 1 else 0 end
+             as half_wins
+    from games where week <= 14
+    union all
+    select team_b,
+           case when status = 'final' then score_b else 0 end,
+           case when status <> 'final' then 0 when score_b > score_a then 2 when score_a = score_b then 1 else 0 end
+    from games where week <= 14
+  ) t
+  group by t.team;
+$$;
+
+-- 'open', 'won', 'lost' or 'void' (stake returned).
+create or replace function public.book_result(b public.book_bets) returns text
+language plpgsql stable set search_path = public as $$
+declare
+  g games;
+  ids text[];
+  pending int;
+  mine numeric;
+  other numeric;
+  best numeric;
+  worst numeric;
+  happened boolean;
+  winner text;
+  seed int;
+  slot_name text;
+begin
+  if b.voided then return 'void'; end if;
+
+  if b.market in ('moneyline', 'spread', 'total') then
+    select * into g from games where id = b.game_id;
+    if g.status <> 'final' then return 'open'; end if;
+    if b.market = 'total' then
+      if g.score_a + g.score_b = b.line then return 'void'; end if;
+      return case when (g.score_a + g.score_b > b.line) = (b.pick = 'over') then 'won' else 'lost' end;
+    end if;
+    if b.pick = g.team_a then mine := g.score_a; other := g.score_b;
+    elsif b.pick = g.team_b then mine := g.score_b; other := g.score_a;
+    else return 'void';
+    end if;
+    mine := mine + coalesce(b.line, 0);
+    if mine = other then return 'void'; end if;
+    return case when mine > other then 'won' else 'lost' end;
+  end if;
+
+  if b.market in ('top_scorer', 'low_scorer', 'best_score', 'nailbiter', 'two_hundred', 'loses_150', 'week_high') then
+    select game_ids into ids from book_boards where id = b.board_id;
+    select count(*) filter (where status <> 'final') into pending from games where id = any (ids);
+    if pending > 0 then return 'open'; end if;
+    select max(s.pts), min(s.pts) into best, worst
+      from games x cross join lateral (values (x.score_a), (x.score_b)) s (pts)
+      where x.id = any (ids);
+    if b.market = 'best_score' then
+      if best = b.line then return 'void'; end if;
+      return case when (best > b.line) = (b.pick = 'over') then 'won' else 'lost' end;
+    end if;
+    if b.market in ('nailbiter', 'two_hundred', 'loses_150', 'week_high') then
+      if b.market = 'nailbiter' then
+        happened := exists (select 1 from games where id = any (ids) and abs(score_a - score_b) < 5);
+      elsif b.market = 'two_hundred' then
+        happened := best >= 200;
+      elsif b.market = 'loses_150' then
+        happened := exists (select 1 from games where id = any (ids)
+                            and least(score_a, score_b) >= 150 and score_a <> score_b);
+      else
+        happened := best > b.line;
+      end if;
+      return case when happened = (b.pick = 'yes') then 'won' else 'lost' end;
+    end if;
+    select case when x.team_a = b.pick then x.score_a else x.score_b end into mine
+      from games x where x.id = any (ids) and b.pick in (x.team_a, x.team_b);
+    if mine is null then return 'void'; end if;
+    return case when mine = (case when b.market = 'top_scorer' then best else worst end) then 'won' else 'lost' end;
+  end if;
+
+  -- Yes as soon as it happens. No only once the season is over.
+  if b.market = 'season_high' then
+    if exists (select 1 from games where week >= b.week and status = 'final'
+               and greatest(score_a, score_b) > b.line) then
+      return case when b.pick = 'yes' then 'won' else 'lost' end;
+    end if;
+    if exists (select 1 from games where slot = 'playoff-final' and status = 'final')
+       and not exists (select 1 from games where week = 17 and status <> 'final') then
+      return case when b.pick = 'no' then 'won' else 'lost' end;
+    end if;
+    return 'open';
+  end if;
+
+  -- Decided when all 84 regular-season games are final.
+  if b.market in ('playoffs', 'bye', 'top_seed', 'points_leader', 'cut_on_points', 'eight_wins_out') then
+    if (select count(*) from games where week <= 14 and status = 'final') < 84 then return 'open'; end if;
+    if b.market = 'cut_on_points' then
+      happened := (select half_wins from book_standings() where place = 6)
+                = (select half_wins from book_standings() where place = 7);
+      return case when happened = (b.pick = 'yes') then 'won' else 'lost' end;
+    end if;
+    if b.market = 'eight_wins_out' then
+      happened := (select half_wins from book_standings() where place = 7) >= 16;
+      return case when happened = (b.pick = 'yes') then 'won' else 'lost' end;
+    end if;
+    if b.market = 'points_leader' then
+      happened := b.pick = (select s.team from book_standings() s order by s.points desc, s.team limit 1);
+    else
+      select s.place into seed from book_standings() s where s.team = b.pick;
+      happened := seed <= case b.market when 'top_seed' then 1 when 'bye' then 2 else 6 end;
+    end if;
+    return case when happened then 'won' else 'lost' end;
+  end if;
+
+  -- Decided once the title game matchup is entered.
+  if b.market in ('final', 'matchup', 'no_bye_final') then
+    select * into g from games where slot = 'playoff-final';
+    if not found then return 'open'; end if;
+    if b.market = 'final' then
+      return case when b.pick in (g.team_a, g.team_b) then 'won' else 'lost' end;
+    end if;
+    if b.market = 'matchup' then
+      return case when split_part(b.pick, '|', 1) in (g.team_a, g.team_b)
+                   and split_part(b.pick, '|', 2) in (g.team_a, g.team_b) then 'won' else 'lost' end;
+    end if;
+    happened := not exists (select 1 from book_standings() s where s.place <= 2 and s.team in (g.team_a, g.team_b));
+    return case when happened = (b.pick = 'yes') then 'won' else 'lost' end;
+  end if;
+
+  slot_name := case b.market
+    when 'champion' then 'playoff-final'
+    when 'top_seed_title' then 'playoff-final'
+    when 'low_seed_title' then 'playoff-final'
+    when 'consolation' then 'consolation-final'
+    when 'mile' then 'consolation-fifth'
+  end;
+  select * into g from games where slot = slot_name;
+  if not found or g.status <> 'final' or g.score_a = g.score_b then return 'open'; end if;
+  winner := case when g.score_a > g.score_b then g.team_a else g.team_b end;
+  if b.market in ('top_seed_title', 'low_seed_title') then
+    select s.place into seed from book_standings() s where s.team = winner;
+    happened := case when b.market = 'top_seed_title' then seed = 1 else seed in (5, 6) end;
+    return case when happened = (b.pick = 'yes') then 'won' else 'lost' end;
+  end if;
+  if b.market = 'mile' then
+    return case when b.pick = (case when g.score_a < g.score_b then g.team_a else g.team_b end) then 'won' else 'lost' end;
+  end if;
+  return case when b.pick = winner then 'won' else 'lost' end;
+end;
+$$;
+
+-- What a winning bet returns, stake included.
+create or replace function public.book_return(stake int, price int) returns numeric
+language sql immutable as $$
+  select round(stake + case when price > 0 then stake * price / 100.0 else stake * 100.0 / -price end, 2);
+$$;
+
+-- Every bet with its result and what it has paid back so far.
+create or replace function public.book_ledger()
+returns table (bet public.book_bets, result text, paid numeric)
+language sql stable set search_path = public as $$
+  select b, r.result,
+         case r.result when 'won' then book_return(b.stake, b.price) when 'void' then b.stake else 0 end
+  from book_bets b cross join lateral (select book_result(b) as result) r;
+$$;
+
+create or replace function public.book_bet_json(b public.book_bets, result text, paid numeric) returns jsonb
+language sql immutable as $$
+  select jsonb_build_object(
+    'id', b.id, 'teamId', b.team_id, 'week', b.week, 'market', b.market, 'gameId', b.game_id,
+    'pick', b.pick, 'line', b.line, 'price', b.price, 'stake', b.stake, 'placedAt', b.placed_at,
+    'result', result, 'paid', paid, 'returns', public.book_return(b.stake, b.price));
+$$;
+
+-- Saves a board after checking that it's well formed and priced from today's scores.
+create or replace function public.book_post(p_week int, p_finals int, p_points numeric, p_lines jsonb)
+returns jsonb
+language plpgsql set search_path = public as $$
+declare
+  cutoff timestamptz;
+  ids text[];
+  expected int;
+  entry jsonb;
+  m text;
+  pick text;
+  gid text;
+  price numeric;
+  line numeric;
+  g games;
+  seen text[] := '{}';
+  new_id bigint;
+begin
+  if p_week is distinct from book_next_week() then
+    return jsonb_build_object('error', 'Lines can only be posted for the next unplayed week.');
+  end if;
+  select closes_at into cutoff from book_weeks where week = p_week;
+  if cutoff is null or now() >= cutoff then
+    return jsonb_build_object('error', 'Betting for this week has already closed.');
+  end if;
+  if exists (select 1 from games where week = p_week and status <> 'upcoming') then
+    return jsonb_build_object('error', 'This week has already started.');
+  end if;
+  if p_finals is distinct from (select count(*)::int from games where status = 'final')
+     or p_points is distinct from (select coalesce(sum(score_a + score_b), 0) from games where status = 'final') then
+    return jsonb_build_object('error', 'Scores changed since this page loaded. Refresh in a minute and try again.');
+  end if;
+  select array_agg(id order by id) into ids from games where week = p_week;
+  expected := case when p_week <= 14 then 6 when p_week = 16 then 6 else 4 end;
+  if coalesce(array_length(ids, 1), 0) <> expected then
+    return jsonb_build_object('error', format('Week %s needs all %s matchups entered first.', p_week, expected));
+  end if;
+  if jsonb_typeof(p_lines) is distinct from 'array' or jsonb_array_length(p_lines) not between 1 and 300 then
+    return jsonb_build_object('error', 'The lines are missing or malformed.');
+  end if;
+
+  for entry in select * from jsonb_array_elements(p_lines) loop
+    m := entry ->> 'market';
+    pick := entry ->> 'pick';
+    gid := entry ->> 'gameId';
+    price := (entry ->> 'price')::numeric;
+    line := (entry ->> 'line')::numeric;
+    if m is null or pick is null or price is null or price <> trunc(price) or abs(price) not between 100 and 10000
+       or entry ->> 'key' is distinct from concat(m, ':', coalesce(gid, ''), ':', pick)
+       or (entry ->> 'key') = any (seen) then
+      return jsonb_build_object('error', 'A line is malformed.');
+    end if;
+    seen := seen || (entry ->> 'key');
+    if m in ('moneyline', 'spread', 'total') then
+      select * into g from games where id = gid and week = p_week;
+      if not found
+         or (m = 'total' and pick not in ('over', 'under'))
+         or (m <> 'total' and pick not in (g.team_a, g.team_b))
+         or (m <> 'moneyline' and (line is null or abs(line - trunc(line)) <> 0.5))
+         or (m = 'moneyline' and line is not null) then
+        return jsonb_build_object('error', 'A game line is malformed.');
+      end if;
+    elsif m in ('champion', 'final', 'playoffs', 'top_seed', 'bye', 'points_leader', 'consolation', 'mile',
+                'top_scorer', 'low_scorer') then
+      if gid is not null or line is not null or not exists (select 1 from teams where id = pick) then
+        return jsonb_build_object('error', 'A team line is malformed.');
+      end if;
+    elsif m = 'matchup' then
+      if gid is not null or line is not null or pick !~ '^[^|]+[|][^|]+$'
+         or split_part(pick, '|', 1) >= split_part(pick, '|', 2)
+         or (select count(*) from teams where id in (split_part(pick, '|', 1), split_part(pick, '|', 2))) <> 2 then
+        return jsonb_build_object('error', 'A matchup line is malformed.');
+      end if;
+    elsif m = 'best_score' then
+      if gid is not null or pick not in ('over', 'under') or line is null or abs(line - trunc(line)) <> 0.5 then
+        return jsonb_build_object('error', 'A weekly line is malformed.');
+      end if;
+    elsif m in ('week_high', 'season_high') then
+      if gid is not null or pick not in ('yes', 'no')
+         or line is distinct from (select max(greatest(score_a, score_b)) from games where status = 'final') then
+        return jsonb_build_object('error', 'A record line doesn''t match the season high.');
+      end if;
+    elsif m in ('nailbiter', 'two_hundred', 'loses_150', 'cut_on_points', 'eight_wins_out', 'top_seed_title',
+                'low_seed_title', 'no_bye_final') then
+      if gid is not null or line is not null or pick not in ('yes', 'no') then
+        return jsonb_build_object('error', 'A yes-or-no line is malformed.');
+      end if;
+    else
+      return jsonb_build_object('error', 'Unknown market.');
+    end if;
+  end loop;
+
+  insert into book_boards (week, game_ids, stamp, lines)
+  values (p_week, ids, book_stamp(), p_lines)
+  returning id into new_id;
+  return jsonb_build_object('ok', true, 'boardId', new_id);
+end;
+$$;
+
+create or replace function public.book_new_session(p_team text) returns jsonb
+language plpgsql set search_path = public, extensions as $$
+declare
+  token text := encode(gen_random_bytes(24), 'hex');
+begin
+  insert into book_sessions (token_hash, team_id) values (encode(digest(token, 'sha256'), 'hex'), p_team);
+  return jsonb_build_object('ok', true, 'token', token);
+end;
+$$;
+
+-- The one door in. Returns {"error": "..."} instead of raising, so that a failed
+-- PIN attempt is still counted.
+create or replace function public.book_api(action text, payload jsonb) returns jsonb
+language plpgsql set search_path = public, extensions as $$
+declare
+  settings jsonb;
+  commissioner text;
+  me text;
+  account book_accounts;
+  board book_boards;
+  cutoff timestamptz;
+  team text := payload ->> 'teamId';
+  pin text := payload ->> 'pin';
+  token text := payload ->> 'token';
+  is_open boolean := false;
+  offer jsonb;
+  m text;
+  chosen text;
+  gid text;
+  g games;
+  opponent text;
+  my_seed int;
+  stake numeric;
+  cap int;
+  already int;
+  available numeric;
+begin
+  select value into settings from league_info where key = 'book';
+  commissioner := settings ->> 'commissioner';
+  if token is not null then
+    select s.team_id into me from book_sessions s where s.token_hash = encode(digest(token, 'sha256'), 'hex');
+  end if;
+
+  if action = 'state' then
+    select * into board from book_boards order by id desc limit 1;
+    if board.id is not null then
+      select closes_at into cutoff from book_weeks where week = board.week;
+      is_open := now() < cutoff and board.stamp = book_stamp();
+    end if;
+    return jsonb_build_object(
+      'settings', settings,
+      'now', now(),
+      'nextWeek', book_next_week(),
+      'nextClosesAt', (select closes_at from book_weeks where week = book_next_week()),
+      'board', case when board.id is null then null else jsonb_build_object(
+        'id', board.id, 'week', board.week, 'lines', board.lines, 'postedAt', board.posted_at,
+        'closesAt', cutoff, 'open', is_open, 'stale', board.stamp <> book_stamp()) end,
+      'claimed', (select coalesce(jsonb_agg(team_id order by team_id), '[]') from book_accounts),
+      'leaderboard', (
+        with ledger as materialized (select * from book_ledger())
+        select jsonb_agg(jsonb_build_object(
+          'teamId', t.id,
+          'total', x.total, 'open', x.open, 'won', x.won, 'lost', x.lost) order by x.total desc, t.id)
+        from teams t cross join lateral (
+          select (settings ->> 'bankroll')::numeric
+                   + coalesce(sum(l.paid - (l.bet).stake) filter (where l.result <> 'open'), 0) as total,
+                 count(*) filter (where l.result = 'open') as open,
+                 count(*) filter (where l.result = 'won') as won,
+                 count(*) filter (where l.result = 'lost') as lost
+          from ledger l where (l.bet).team_id = t.id
+        ) x),
+      'revealed', (
+        select coalesce(jsonb_agg(book_bet_json(l.bet, l.result, l.paid) order by (l.bet).id desc), '[]')
+        from book_ledger() l where (l.bet).closes_at <= now()),
+      'me', case when me is null then null else jsonb_build_object(
+        'teamId', me,
+        'commissioner', me = commissioner,
+        'available', (settings ->> 'bankroll')::numeric
+          + (select coalesce(sum(l.paid - (l.bet).stake), 0) from book_ledger() l where (l.bet).team_id = me),
+        'bets', (select coalesce(jsonb_agg(book_bet_json(l.bet, l.result, l.paid) order by (l.bet).id desc), '[]')
+                 from book_ledger() l where (l.bet).team_id = me)) end);
+  end if;
+
+  if action in ('claim', 'login') then
+    if pin is null or pin !~ '^[0-9]{4}$' then
+      return jsonb_build_object('error', 'Enter a 4-digit PIN.');
+    end if;
+    if not exists (select 1 from teams where id = team) then
+      return jsonb_build_object('error', 'Choose your name.');
+    end if;
+  end if;
+
+  if action = 'claim' then
+    if pin ~ '^(\d)\1{3}$' or pin in ('1234', '4321') then
+      return jsonb_build_object('error', 'That PIN is too easy to guess. Pick another.');
+    end if;
+    insert into book_accounts (team_id, pin_hash) values (team, crypt(pin, gen_salt('bf', 8)))
+    on conflict (team_id) do nothing;
+    if not found then
+      return jsonb_build_object('error', 'That name already has a PIN. Sign in, or ask the commissioner to reset it.');
+    end if;
+    return book_new_session(team);
+  end if;
+
+  if action = 'login' then
+    select * into account from book_accounts where team_id = team for update;
+    if not found then
+      return jsonb_build_object('error', 'No PIN yet for that name.');
+    end if;
+    if account.locked_until > now() then
+      return jsonb_build_object('error', format('Too many wrong PINs. Try again in %s minutes.',
+        ceil(extract(epoch from account.locked_until - now()) / 60)));
+    end if;
+    if crypt(pin, account.pin_hash) <> account.pin_hash then
+      update book_accounts set
+        failed = case when failed >= 4 then 0 else failed + 1 end,
+        locked_until = case when failed >= 4 then now() + interval '60 minutes' else null end
+      where team_id = team;
+      return jsonb_build_object('error', case when account.failed >= 4
+        then 'Too many wrong PINs. This name is locked for 60 minutes.'
+        else format('Wrong PIN. %s tries left.', 4 - account.failed) end);
+    end if;
+    update book_accounts set failed = 0, locked_until = null where team_id = team;
+    return book_new_session(team);
+  end if;
+
+  if action = 'logout' then
+    delete from book_sessions s where s.token_hash = encode(digest(coalesce(token, ''), 'sha256'), 'hex');
+    return jsonb_build_object('ok', true);
+  end if;
+
+  if me is null then
+    return jsonb_build_object('error', 'Please sign in again.', 'signedOut', true);
+  end if;
+
+  if action = 'post' then
+    if me <> commissioner then
+      return jsonb_build_object('error', 'Only the commissioner can post lines.');
+    end if;
+    return book_post((payload ->> 'week')::int, (payload ->> 'finals')::int,
+                     (payload ->> 'points')::numeric, payload -> 'lines');
+  end if;
+
+  if action = 'reset' then
+    if me <> commissioner then
+      return jsonb_build_object('error', 'Only the commissioner can reset a PIN.');
+    end if;
+    if team = commissioner then
+      return jsonb_build_object('error', 'The commissioner PIN can only be reset in the database.');
+    end if;
+    delete from book_accounts where team_id = team;
+    return jsonb_build_object('ok', true);
+  end if;
+
+  if action = 'bet' then
+    -- One bet at a time per person, so two quick taps can't overspend.
+    perform 1 from book_accounts where team_id = me for update;
+
+    select * into board from book_boards order by id desc limit 1;
+    if board.id is null or board.id is distinct from (payload ->> 'boardId')::bigint then
+      return jsonb_build_object('error', 'The lines have changed. Check the new price.');
+    end if;
+    select closes_at into cutoff from book_weeks where week = board.week;
+    if now() >= cutoff or board.stamp <> book_stamp() then
+      return jsonb_build_object('error', 'Betting is closed.');
+    end if;
+    select e into offer from jsonb_array_elements(board.lines) e where e ->> 'key' = payload ->> 'key';
+    if offer is null or (offer ->> 'price')::numeric is distinct from (payload ->> 'price')::numeric then
+      return jsonb_build_object('error', 'The lines have changed. Check the new price.');
+    end if;
+    m := offer ->> 'market';
+    chosen := offer ->> 'pick';
+    gid := offer ->> 'gameId';
+
+    -- No betting against yourself.
+    select case when x.team_a = me then x.team_b else x.team_a end into opponent
+      from games x where x.id = any (board.game_ids) and me in (x.team_a, x.team_b);
+    if gid is not null then
+      select * into g from games where id = gid;
+      if me in (g.team_a, g.team_b) and ((m in ('moneyline', 'spread') and chosen <> me) or (m = 'total' and chosen = 'under')) then
+        return jsonb_build_object('error', 'You can''t bet against your own team.');
+      end if;
+    else
+      if m in ('mile', 'low_scorer') and chosen = me then
+        return jsonb_build_object('error', 'You can''t bet against your own team.');
+      end if;
+      if (m in ('champion', 'final', 'playoffs', 'top_seed', 'bye', 'points_leader', 'consolation') and chosen = opponent)
+         or (m = 'matchup' and opponent in (split_part(chosen, '|', 1), split_part(chosen, '|', 2))
+             and me not in (split_part(chosen, '|', 1), split_part(chosen, '|', 2))) then
+        return jsonb_build_object('error', 'You can''t back the team you''re playing this week.');
+      end if;
+      select s.place into my_seed from book_standings() s where s.team = me;
+      if (m = 'top_seed_title' and chosen = 'no' and my_seed = 1)
+         or (m = 'low_seed_title' and chosen = 'no' and my_seed in (5, 6))
+         or (m = 'no_bye_final' and chosen = 'yes' and my_seed in (1, 2)) then
+        return jsonb_build_object('error', 'You can''t bet against your own team.');
+      end if;
+    end if;
+
+    stake := (payload ->> 'stake')::numeric;
+    cap := (settings ->> case when m in ('moneyline', 'spread', 'total', 'champion') then 'maxStake' else 'maxPropStake' end)::int;
+    if stake is null or stake <> trunc(stake) or stake < 1 or stake > cap then
+      return jsonb_build_object('error', format('Bet a whole amount from $1 to $%s.', cap));
+    end if;
+    -- The cap covers everything on one game or pick, so it can't be split up.
+    select coalesce(sum(b.stake), 0) into already from book_bets b
+    where b.team_id = me and not b.voided and case
+      when gid is not null then b.game_id = gid
+      when m in ('top_scorer', 'low_scorer') then b.market = m and b.week = board.week and b.pick = chosen
+      -- Both sides of a yes/no or over/under question share one limit.
+      when m in ('best_score', 'nailbiter', 'two_hundred', 'loses_150', 'week_high')
+        then b.market = m and b.week = board.week
+      when m = 'season_high' then b.market = m and b.line = (offer ->> 'line')::numeric
+      when m in ('cut_on_points', 'eight_wins_out', 'top_seed_title', 'low_seed_title', 'no_bye_final')
+        then b.market = m
+      else b.market = m and b.pick = chosen
+    end;
+    if already + stake > cap then
+      return jsonb_build_object('error', format('The limit here is $%s. You have $%s left on it.', cap, greatest(cap - already, 0)));
+    end if;
+    select (settings ->> 'bankroll')::numeric + coalesce(sum(l.paid - (l.bet).stake), 0) into available
+      from book_ledger() l where (l.bet).team_id = me;
+    if stake > available then
+      return jsonb_build_object('error', 'You don''t have enough Wonk Bucks for that.');
+    end if;
+
+    insert into book_bets (team_id, board_id, week, market, game_id, pick, line, price, stake, closes_at)
+    values (me, board.id, board.week, m, gid, chosen, (offer ->> 'line')::numeric, (offer ->> 'price')::int, stake::int, cutoff);
+    return jsonb_build_object('ok', true);
+  end if;
+
+  return jsonb_build_object('error', 'Unknown request.');
+end;
+$$;
+
+revoke execute on function
+  public.book_stamp(), public.book_next_week(), public.book_standings(), public.book_result(public.book_bets),
+  public.book_return(int, int), public.book_ledger(), public.book_bet_json(public.book_bets, text, numeric),
+  public.book_post(int, int, numeric, jsonb), public.book_new_session(text), public.book_api(text, jsonb)
+from public, anon, authenticated;
+
+grant execute on function public.book_api(text, jsonb) to service_role;
+grant execute on function
+  public.book_stamp(), public.book_next_week(), public.book_standings(), public.book_result(public.book_bets),
+  public.book_return(int, int), public.book_ledger(), public.book_bet_json(public.book_bets, text, numeric),
+  public.book_post(int, int, numeric, jsonb), public.book_new_session(text)
+to service_role;

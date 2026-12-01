@@ -1,0 +1,164 @@
+'use client';
+
+import { useState } from 'react';
+import { alreadyStaked, describeBet, stakeCap, winReturn, type BoardLine, type BookState } from '../../lib/book';
+import { formatPrice } from '../../lib/odds';
+import type { Game, TeamInfo } from '../../lib/types';
+import type { TeamLookup } from '../ui';
+import { SignIn, type Act } from './Account';
+import { bucks } from './parts';
+
+const QUICK = [10, 25, 50, 100];
+
+/** One bet at a time: choose a stake, see the return, place it. */
+export function BetSlip({
+  line,
+  seenPrice,
+  week,
+  games,
+  teams,
+  teamList,
+  state,
+  blocked,
+  act,
+  onClose,
+  onPlaced,
+}: {
+  line: BoardLine;
+  /** The price when it was tapped, to flag a change. */
+  seenPrice: number;
+  week: number;
+  games: readonly Game[];
+  teams: TeamLookup;
+  teamList: readonly TeamInfo[];
+  state: BookState;
+  blocked: string | null;
+  act: Act;
+  onClose: () => void;
+  onPlaced: () => void;
+}) {
+  const [text, setText] = useState('');
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+  const me = state.me;
+  const { title, detail } = describeBet(line, week, games, (id) => teams[id].name);
+  const cap = stakeCap(line.market, state.settings);
+  const room = me ? Math.max(0, cap - alreadyStaked(me.bets, line, week)) : cap;
+  const most = me ? Math.floor(Math.min(room, me.available)) : cap;
+  const stake = Number(text);
+  const valid = Number.isInteger(stake) && stake >= 1 && stake <= most;
+
+  const place = async (event: { preventDefault: () => void }) => {
+    event.preventDefault();
+    if (!valid || busy || !state.board) return;
+    setBusy(true);
+    setError('');
+    const reply = await act('bet', { boardId: state.board.id, key: line.key, stake, price: line.price });
+    setBusy(false);
+    if (reply.error) setError(reply.error);
+    else onPlaced();
+  };
+
+  return (
+    <div
+      role="dialog"
+      aria-label="Bet slip"
+      className="fixed inset-x-0 bottom-[calc(3.5rem+env(safe-area-inset-bottom))] z-40 max-h-[72dvh] overflow-y-auto border-t-2 border-accent bg-card p-4 shadow-2xl shadow-black/70 lg:inset-x-auto lg:bottom-4 lg:right-4 lg:w-96 lg:rounded-xl lg:border-2"
+    >
+      <div className="mx-auto max-w-md">
+        <div className="flex items-start gap-3">
+          <div className="min-w-0 flex-1">
+            <p className="font-bold leading-tight">{title}</p>
+            <p className="text-xs text-muted">{detail}</p>
+          </div>
+          <span className="text-lg font-extrabold tabular-nums text-accent">{formatPrice(line.price)}</span>
+          <button type="button" aria-label="Close bet slip" onClick={onClose} className="-m-2 min-h-10 min-w-10">
+            ✕
+          </button>
+        </div>
+        {line.price !== seenPrice && (
+          <p role="status" className="mt-2 text-sm font-semibold text-bye">
+            The price changed from {formatPrice(seenPrice)}.
+          </p>
+        )}
+
+        {blocked ? (
+          <p className="mt-3 text-sm font-semibold text-bad">{blocked}</p>
+        ) : !me ? (
+          <div className="mt-3 border-t border-line pt-3">
+            <SignIn teams={teamList} claimed={state.claimed} act={act} />
+          </div>
+        ) : most < 1 ? (
+          <p className="mt-3 text-sm font-semibold text-bad">
+            {room < 1 ? `You’re at the $${cap} limit on this one.` : 'You’re out of Wonk Bucks to bet right now.'}
+          </p>
+        ) : (
+          <form onSubmit={place} className="mt-3 space-y-3">
+            <div className="flex items-center gap-2">
+              <label className="flex min-h-11 w-28 shrink-0 items-center rounded-lg border border-faint/50 bg-page px-3">
+                <span className="text-muted">$</span>
+                <span className="sr-only">Stake</span>
+                <input
+                  inputMode="numeric"
+                  value={text}
+                  onChange={(e) => {
+                    setText(e.target.value.replace(/\D/g, '').slice(0, 4));
+                    setError('');
+                  }}
+                  placeholder="0"
+                  className="w-full bg-transparent pl-1 text-base font-bold outline-none"
+                />
+              </label>
+              <div className="flex flex-1 gap-1">
+                {QUICK.filter((q) => q < most).map((q) => (
+                  <button
+                    key={q}
+                    type="button"
+                    onClick={() => setText(String(q))}
+                    className="min-h-11 flex-1 rounded-lg bg-raised text-sm font-semibold"
+                  >
+                    {q}
+                  </button>
+                ))}
+                <button
+                  type="button"
+                  onClick={() => setText(String(most))}
+                  className="min-h-11 flex-1 rounded-lg bg-raised text-sm font-semibold"
+                >
+                  Max
+                </button>
+              </div>
+            </div>
+            <p className="text-xs text-muted">
+              ${cap} limit here. You can put up to ${most} more on it.
+            </p>
+            {text !== '' && !valid && <p className="text-sm font-semibold text-bad">Enter $1 to ${most}.</p>}
+            {valid && (
+              <p className="flex justify-between text-sm">
+                <span className="text-muted">
+                  To win <strong className="text-in">{bucks(winReturn(stake, line.price) - stake)}</strong>
+                </span>
+                <span className="text-muted">
+                  Returns <strong className="text-ink">{bucks(winReturn(stake, line.price))}</strong>
+                </span>
+              </p>
+            )}
+            {error && (
+              <p role="alert" className="text-sm font-semibold text-bad">
+                {error}
+              </p>
+            )}
+            <button
+              type="submit"
+              disabled={!valid || busy}
+              className="min-h-11 w-full rounded-lg bg-accent text-sm font-extrabold text-page disabled:opacity-40"
+            >
+              {busy ? 'Placing…' : valid ? `Place $${stake} bet` : 'Place bet'}
+            </button>
+            <p className="text-center text-xs text-muted">Bets are final once placed.</p>
+          </form>
+        )}
+      </div>
+    </div>
+  );
+}

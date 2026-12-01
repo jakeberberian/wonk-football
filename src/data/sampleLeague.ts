@@ -61,16 +61,5 @@ export const SAMPLE_LEAGUE: LeagueData = {
   updatedLabel: 'Through Week 12',
   teams,
   games: schedule(),
-  trades: [
-    {
-      id: 'sample-1',
-      date: '2026-11-12',
-      status: 'completed',
-      sides: [
-        { teamId: 't01', receives: ['Sample Running Back'] },
-        { teamId: 't02', receives: ['Sample Receiver', 'Round 9 pick'] },
-      ],
-    },
-  ],
   isSample: true,
 };

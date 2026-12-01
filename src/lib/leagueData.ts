@@ -6,7 +6,7 @@
  */
 import { SAMPLE_LEAGUE } from '../data/sampleLeague';
 import { validateLeague } from './season';
-import type { Game, LeagueData, TeamInfo, Trade } from './types';
+import type { Game, LeagueData, TeamInfo } from './types';
 
 /** How often the live site checks for new scores, in seconds. */
 export const REFRESH_SECONDS = 60;
@@ -34,26 +34,14 @@ function isGame(value: unknown): value is Game {
   );
 }
 
-function isTrade(value: unknown): value is Trade {
-  return (
-    isObject(value) &&
-    isText(value.id) &&
-    isText(value.date) &&
-    (value.status === 'completed' || value.status === 'vetoed') &&
-    Array.isArray(value.sides) &&
-    value.sides.every((s) => isObject(s) && isText(s.teamId) && Array.isArray(s.receives) && s.receives.every(isText))
-  );
-}
-
 /** Throws with a plain explanation when the data can't be trusted. */
 export function parseLeague(value: unknown): LeagueData {
   if (!isObject(value)) throw new Error('League data is not an object.');
-  const { updatedLabel, teams, games, trades } = value;
+  const { updatedLabel, teams, games } = value;
   if (!Array.isArray(teams) || teams.length !== 12 || !teams.every(isTeam)) {
     throw new Error('League data needs exactly 12 well-formed teams.');
   }
   if (!Array.isArray(games) || !games.every(isGame)) throw new Error('League data has a malformed game.');
-  if (!Array.isArray(trades) || !trades.every(isTrade)) throw new Error('League data has a malformed trade.');
   // Database nulls mean "not set".
   const cleaned = games.map((g) => {
     const copy: Game = { ...g };
@@ -71,7 +59,6 @@ export function parseLeague(value: unknown): LeagueData {
     updatedLabel: isText(updatedLabel) ? updatedLabel : '',
     teams,
     games: cleaned,
-    trades,
     isSample: false,
   };
 }

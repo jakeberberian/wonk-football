@@ -24,20 +24,11 @@ export interface Game {
   slot?: string;
 }
 
-export interface Trade {
-  id: string;
-  /** ISO date, e.g. "2026-11-21". */
-  date: string;
-  status: 'completed' | 'vetoed';
-  sides: Array<{ teamId: string; receives: string[] }>;
-}
-
 export interface LeagueData {
   /** Short note such as "Through Week 12". */
   updatedLabel: string;
   teams: TeamInfo[];
   games: Game[];
-  trades: Trade[];
   /** True when the app is showing the made-up demo league. */
   isSample: boolean;
 }

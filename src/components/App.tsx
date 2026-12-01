@@ -230,7 +230,7 @@ export function App({ data }: { data: LeagueData }) {
 
   return (
     <>
-      <header className="border-b border-line bg-card">
+      <header className="border-b border-line">
         <div className="mx-auto flex max-w-6xl items-center gap-3 px-3 py-3 sm:px-6">
           <div className="min-w-0 flex-1">
             <h1 className="truncate text-base font-extrabold sm:text-lg">Wonk Football League</h1>
@@ -239,19 +239,19 @@ export function App({ data }: { data: LeagueData }) {
           {nav(
             'hidden gap-1 lg:flex',
             (active) =>
-              `min-h-10 rounded-lg px-4 text-sm font-semibold ${active ? 'bg-accent text-white' : 'text-muted hover:text-ink'}`,
+              `min-h-10 rounded-full px-4 text-sm font-semibold ${active ? 'bg-raised text-ink' : 'text-muted hover:text-ink'}`,
           )}
           <button
             type="button"
             onClick={share}
-            className="min-h-10 shrink-0 rounded-lg border border-line px-3 text-sm font-semibold"
+            className="min-h-10 shrink-0 rounded-full bg-raised px-4 text-sm font-semibold"
           >
             Share
           </button>
         </div>
       </header>
 
-      <main className="mx-auto max-w-6xl space-y-4 px-3 pb-40 pt-4 sm:px-6 lg:pb-10">
+      <main className="mx-auto max-w-6xl space-y-4 px-4 pb-40 pt-5 sm:px-6 lg:pb-10">
         {data.isSample && (
           <p role="note" className="rounded-xl bg-bye-soft px-3 py-2 text-sm text-bye">
             Showing a made-up sample league.
@@ -352,7 +352,7 @@ export function App({ data }: { data: LeagueData }) {
 
       <div aria-live="polite" className="pointer-events-none fixed inset-x-0 top-3 z-50 flex justify-center px-3">
         {toast && (
-          <div className="pointer-events-auto w-full max-w-sm rounded-xl bg-ink p-3 text-sm font-semibold text-white shadow-xl">
+          <div className="pointer-events-auto w-full max-w-sm rounded-xl border border-faint/50 bg-raised p-3 text-sm font-semibold text-ink shadow-xl shadow-black/50">
             <div className="flex items-start justify-between gap-3">
               <span>{toast.message}</span>
               <button type="button" aria-label="Dismiss" onClick={() => setToast(null)}>
@@ -364,7 +364,7 @@ export function App({ data }: { data: LeagueData }) {
                 readOnly
                 value={toast.link}
                 onFocus={(e) => e.target.select()}
-                className="mt-2 w-full rounded-md bg-white px-2 py-1 text-xs text-ink"
+                className="mt-2 w-full rounded-md bg-page px-2 py-1 text-xs text-ink"
               />
             )}
           </div>

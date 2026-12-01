@@ -1,11 +1,11 @@
 'use client';
 
-import { useState } from 'react';
+import { Fragment, useState } from 'react';
 import type { BracketGame, BracketPicks, BracketResult, Contender } from '../lib/bracket';
 import { SLOT_WEEK, type BracketId, type Slot, type SlotId } from '../lib/bracketShape';
 import { formatOdds, formatPoints } from '../lib/format';
 import { PAYOUTS, PUNISHMENT } from '../lib/rules';
-import { Card, Heading, QuietButton, Segmented, type TeamLookup } from './ui';
+import { Heading, QuietButton, Section, Segmented, type TeamLookup } from './ui';
 
 const BRACKET_COPY: Record<BracketId, { titles: Record<Slot, string>; winner: string }> = {
   playoff: {
@@ -64,38 +64,51 @@ function Matchup({
   const ready = settled[0] !== null && settled[1] !== null;
   const locked = game.official?.isFinal ?? false;
 
+  /** The line between the two sides, so each box reads as one game. */
+  const versus = (
+    <div className="flex h-5 items-center gap-2 px-3">
+      <span className="h-px flex-1 bg-faint/40" />
+      <span className="text-xs font-extrabold tracking-wide text-ink">VS</span>
+      <span className="h-px flex-1 bg-faint/40" />
+    </div>
+  );
+
   return (
-    <div data-slot={`${bracket}-${game.slot}`} className="overflow-hidden rounded-xl border border-line bg-card">
+    <div data-slot={`${bracket}-${game.slot}`} className="overflow-hidden rounded-xl bg-card ring-1 ring-line">
       {settled.map((team, i) => {
         const side = i as 0 | 1;
         if (!team) {
           return (
-            <div key={side} className={`flex h-[38px] items-center px-3 text-sm italic text-muted ${side ? 'border-t border-line' : ''}`}>
-              {placeholder(bracket, game.slot, side)}
-            </div>
+            <Fragment key={side}>
+              {side === 1 && versus}
+              <div className="flex h-[38px] items-center px-3 text-sm text-muted">
+                {placeholder(bracket, game.slot, side)}
+              </div>
+            </Fragment>
           );
         }
         const won = game.winner === team.teamId;
         const lost = game.winner !== undefined && !won;
         const score = game.official?.scores[team.teamId];
         return (
+          <Fragment key={side}>
+          {side === 1 && versus}
           <button
-            key={side}
             type="button"
             disabled={!ready || locked}
             aria-pressed={won}
             onClick={() => onPick(game.slot, won ? undefined : team.teamId)}
-            className={`flex h-[38px] w-full items-center gap-2 px-3 text-left text-sm ${side ? 'border-t border-line' : ''} ${
-              won ? 'bg-accent text-white' : ready && !locked ? 'hover:bg-accent-soft' : ''
+            className={`flex h-[38px] w-full items-center gap-2 rounded-lg px-3 text-left text-sm ${
+              won ? 'bg-accent-soft ring-2 ring-inset ring-accent' : ready && !locked ? 'hover:bg-raised' : ''
             } ${lost ? 'text-faint' : ''}`}
           >
-            <span className={`w-4 shrink-0 text-right text-xs tabular-nums ${won ? 'text-white/80' : 'text-muted'}`}>
+            <span className={`w-4 shrink-0 text-right text-xs tabular-nums ${won ? 'text-accent' : 'text-muted'}`}>
               {team.seed}
             </span>
             <span className={`line-clamp-2 min-w-0 flex-1 text-[13px] leading-tight ${won || team.teamId === myTeamId ? 'font-bold' : 'font-medium'}`}>
               {teams[team.teamId].name}
             </span>
-            <span className={`shrink-0 text-xs tabular-nums ${won ? 'text-white' : 'text-muted'}`}>
+            <span className={`shrink-0 text-xs tabular-nums ${won ? 'font-bold text-accent' : 'text-muted'}`}>
               {score !== undefined && (locked || score > 0)
                 ? formatPoints(score)
                 : won
@@ -105,6 +118,7 @@ function Matchup({
                     : ''}
             </span>
           </button>
+          </Fragment>
         );
       })}
     </div>
@@ -121,12 +135,12 @@ const TREE: Partial<Record<Slot, { column: 0 | 1 | 2; top: number }>> = {
   s2: { column: 1, top: 176 },
   final: { column: 2, top: 106 },
 };
-/** Elbow lines. A card is 78px tall, its rows centred at 20 and 58. */
+/** Elbow lines. A game is 96px tall: middle at 48, its sides centred at 19 and 77. */
 const CONNECTORS = [
-  [0, 75, 1, 94],
-  [0, 215, 1, 234],
-  [1, 75, 2, 126],
-  [1, 215, 2, 164],
+  [0, 84, 1, 113],
+  [0, 224, 1, 253],
+  [1, 84, 2, 125],
+  [1, 224, 2, 183],
 ] as const;
 
 export function Brackets({
@@ -179,8 +193,8 @@ export function Brackets({
   );
 
   return (
-    <div className="space-y-4">
-      <Card>
+    <div className="space-y-8">
+      <Section>
         <Heading title="Bracket" hint={`${seedNote} Tap a team to move them on.`} />
         <div className="flex flex-wrap items-center gap-2">
           <div className="w-full sm:w-72">
@@ -200,18 +214,18 @@ export function Brackets({
         </div>
 
         {/* Wide screens: the whole tree. */}
-        <div className="mt-4 hidden overflow-x-auto min-[900px]:block">
-          <div className="relative mx-auto h-[262px] w-[820px]">
+        <div className="mt-4 hidden overflow-x-auto p-px min-[900px]:block">
+          <div className="relative mx-auto h-[276px] w-[820px]">
             {(['Week 15', 'Week 16 · Semifinals', 'Week 17 · Final'] as const).map((label, i) => (
               <p
                 key={label}
-                className="absolute top-0 text-xs font-bold uppercase tracking-wide text-muted"
+                className="absolute top-0 text-sm font-semibold text-muted"
                 style={{ left: COLUMN_X[i], width: CARD_WIDTH }}
               >
                 {label}
               </p>
             ))}
-            <svg className="absolute inset-0" width="820" height="262" aria-hidden="true">
+            <svg className="absolute inset-0" width="820" height="276" aria-hidden="true">
               {CONNECTORS.map(([from, y1, to, y2]) => {
                 const x1 = COLUMN_X[from] + CARD_WIDTH;
                 const x2 = COLUMN_X[to];
@@ -235,7 +249,7 @@ export function Brackets({
                 {matchup(slot)}
               </div>
             ))}
-            <div className="absolute" style={{ left: COLUMN_X[2], top: 194, width: CARD_WIDTH }}>
+            <div className="absolute" style={{ left: COLUMN_X[2], top: 214, width: CARD_WIDTH }}>
               {announcement}
             </div>
           </div>
@@ -279,23 +293,23 @@ export function Brackets({
           {week === '17' && announcement}
         </div>
         {mileLoser && (
-          <p className="mt-3 rounded-xl bg-out-soft px-3 py-2 text-sm">
+          <p className="mt-4 rounded-lg bg-out-soft px-3 py-2 text-sm">
             <b>{teams[mileLoser].name}</b> does the {PUNISHMENT.toLowerCase()}.
           </p>
         )}
-      </Card>
+      </Section>
 
-      <Card className="mx-auto max-w-2xl">
+      <Section className="mx-auto max-w-2xl border-t border-line pt-6">
         <Heading
           title={bracket === 'playoff' ? 'Title odds for this bracket' : 'Consolation odds for this bracket'}
           hint="Includes the winners you’ve tapped."
         />
-        <table className="w-full table-fixed text-sm">
+        <table className="w-full table-fixed text-sm [&_tr>*:first-child]:pl-2 [&_tr>*:last-child]:pr-2">
           <thead>
-            <tr className="text-left text-[11px] uppercase tracking-wide text-muted">
-              <th className="pb-1 font-semibold">Team</th>
-              <th className="w-20 pb-1 text-right font-semibold">{bracket === 'playoff' ? 'Wins it' : `Wins $${PAYOUTS[7]}`}</th>
-              <th className="w-20 pb-1 text-right font-semibold">{bracket === 'playoff' ? 'Top 3' : 'The mile'}</th>
+            <tr className="border-b border-line text-left text-xs text-muted">
+              <th className="pb-1.5 font-medium">Team</th>
+              <th className="w-20 pb-1.5 text-right font-medium">{bracket === 'playoff' ? 'Wins it' : `Wins $${PAYOUTS[7]}`}</th>
+              <th className="w-20 pb-1.5 text-right font-medium">{bracket === 'playoff' ? 'Top 3' : 'The mile'}</th>
             </tr>
           </thead>
           <tbody>
@@ -315,7 +329,7 @@ export function Brackets({
               ))}
           </tbody>
         </table>
-      </Card>
+      </Section>
     </div>
   );
 }

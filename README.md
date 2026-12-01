@@ -4,7 +4,7 @@ Pick the remaining games and see the standings, your path to the playoffs, the
 brackets and just-for-fun betting lines for our 12-team league. Built with Next.js
 (App Router), TypeScript and Tailwind CSS.
 
-Team names, manager names, scores and trades live in a Supabase database, **not in
+Team names, manager names and scores live in a Supabase database, **not in
 this repo**. The repo only ships a made-up sample league.
 
 ## How data gets to the site
@@ -27,7 +27,6 @@ Edit rows in the Supabase Table Editor.
 | During a week | `games` | `status` = `live`, `score_a`, `score_b`, `done_a`, `done_b` |
 | Week is over | `games` | `status` = `final` and the final scores |
 | Each update | `league_info` | `updated_label`, for example `"Week 13, Friday"` (keep the quotes) |
-| After a trade | `trades` | Add a row |
 
 `done_a` and `done_b` are how many of each side's 10 starters have finished
 playing (0 to 10). A score alone can't say how much of a lineup is left.
@@ -48,8 +47,7 @@ the bracket. A slot is the bracket (`playoff` or `consolation`), a dash, then:
 | `third` | 17 | Losers of `s1` and `s2` |
 
 The consolation bracket seeds 7th to 12th the same way. Its `fifth` game is the
-11th place game, and its `final` decides the consolation winner. Check this shape
-against the Yahoo league's bracket settings.
+11th place game, and its `final` decides the consolation winner.
 
 ## Run locally
 

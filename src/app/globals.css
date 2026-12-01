@@ -1,28 +1,31 @@
 @import "tailwindcss";
 
 @theme {
-  /* One accent, used for the thing you tapped and the main button. */
-  --color-accent: #5b34b5;
-  --color-accent-soft: #f1edfb;
+  /* Dark only. One accent, for the thing you tapped and the main button. */
+  --color-accent: #8db0ff;
+  --color-accent-soft: #1c2a47;
 
-  --color-page: #f5f5f4;
-  --color-card: #ffffff;
-  --color-line: #e5e5e4;
-  --color-ink: #1c1917;
-  --color-muted: #6b6661;
-  --color-faint: #a8a29e;
+  /* page: the background. card: matchups and prices. raised: buttons. */
+  --color-page: #0e1219;
+  --color-card: #171d28;
+  --color-raised: #212938;
+  --color-line: #252e3d;
+  --color-ink: #edf1f7;
+  --color-muted: #9ba6b9;
+  --color-faint: #7d889c;
 
   /* Status only: in, out, bye. */
-  --color-in: #166534;
-  --color-in-soft: #dcfce7;
-  --color-bye: #854d0e;
-  --color-bye-soft: #fef3c7;
-  --color-out: #57534e;
-  --color-out-soft: #eeedec;
+  --color-in: #6fe0a6;
+  --color-in-soft: #12301f;
+  --color-bye: #f5c862;
+  --color-bye-soft: #342a0f;
+  --color-out: #9ba6b9;
+  --color-out-soft: #212938;
 }
 
 html {
-  color-scheme: light;
+  color-scheme: dark;
+  background: var(--color-page);
 }
 
 body {

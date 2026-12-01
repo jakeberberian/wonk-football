@@ -1,12 +1,12 @@
 'use client';
 
-import { useEffect, useState, type ReactNode } from 'react';
+import { Fragment, useEffect, useState, type ReactNode } from 'react';
 import { formatChance, formatPoints, formatRecord, ordinal } from '../lib/format';
 import { STARTERS } from '../lib/rules';
 import type { StandingRow } from '../lib/scenario';
 import type { GameModel, Picks, TeamRecord } from '../lib/simulator';
 import type { Game, Side } from '../lib/types';
-import { Card, Heading, QuietButton, StatusPill, type TeamLookup } from './ui';
+import { Heading, QuietButton, Section, StatusPill, Versus, type TeamLookup } from './ui';
 
 function TeamButton({
   teams,
@@ -32,7 +32,6 @@ function TeamButton({
   const won = final && (side === 'A' ? game.scoreA > game.scoreB : game.scoreB > game.scoreA);
   const selected = pick === side;
   const dimmed = (pick !== undefined && !selected) || (final && !won);
-  const sub = selected ? 'text-white/80' : 'text-muted';
 
   return (
     <button
@@ -40,15 +39,18 @@ function TeamButton({
       disabled={final}
       aria-pressed={final ? undefined : selected}
       onClick={() => onPick(selected ? undefined : side)}
-      className={`flex min-h-20 min-w-0 flex-col justify-center rounded-xl border px-3 py-2 text-left ${
-        selected ? 'border-accent bg-accent text-white' : 'border-line bg-card'
-      } ${dimmed ? 'opacity-55' : ''} ${!final && !selected ? 'hover:border-accent' : ''}`}
+      className={`flex min-h-[4.5rem] min-w-0 flex-col justify-center rounded-xl px-3 py-2 ${
+        side === 'A' ? 'items-start text-left' : 'items-end text-right'
+      } ${selected ? 'bg-accent-soft ring-2 ring-inset ring-accent' : ''} ${dimmed ? 'text-muted' : ''} ${
+        !final && !selected ? 'hover:bg-raised' : ''
+      }`}
     >
       <span className="line-clamp-3 break-words text-sm font-bold leading-tight">
-        {selected && '✓ '}
+        {selected && side === 'A' && <span className="text-accent">✓ </span>}
         {teams[teamId].name}
+        {selected && side === 'B' && <span className="text-accent"> ✓</span>}
       </span>
-      <span className={`mt-1 text-xs ${sub}`}>
+      <span className="mt-1 text-xs text-muted">
         {final ? (
           <b className="text-sm text-ink">
             {formatPoints(score)}
@@ -61,7 +63,7 @@ function TeamButton({
         )}
       </span>
       {game.status === 'live' && (
-        <span className={`text-xs font-semibold ${sub}`}>
+        <span className="text-xs font-semibold text-muted">
           Now {formatPoints(score)} · {done ?? 0}/{STARTERS} played
         </span>
       )}
@@ -111,9 +113,9 @@ export function PickGames({
   }, []);
 
   return (
-    <div className="grid items-start gap-4 lg:grid-cols-2">
-      <div className="space-y-4">
-        <Card>
+    <div className="grid items-start gap-8 lg:grid-cols-2">
+      <div className="space-y-8">
+        <Section>
           <Heading title="Pick the winners" hint="Tap the team you think wins. The standings update right away." />
           <div className="flex flex-wrap items-center gap-2">
             <QuietButton onClick={onFillFavorites} disabled={picked === open.length}>
@@ -126,22 +128,23 @@ export function PickGames({
               {open.length ? `${picked} of ${open.length} picked` : 'Regular season is final'}
             </span>
           </div>
-        </Card>
+        </Section>
 
         {weeks.map((week) => (
-          <Card key={week}>
+          <Section key={week}>
             <Heading title={`Week ${week}`} />
-            <ul className="space-y-4">
+            <ul className="space-y-2.5">
               {games
                 .filter((g) => g.week === week)
                 .sort((x, y) => Number(isMine(y, myTeamId)) - Number(isMine(x, myTeamId)))
                 .map((game) => (
                   <li key={game.id} data-game={game.id}>
                     {isMine(game, myTeamId) && <p className="mb-1 text-xs font-bold text-accent">Your game</p>}
-                    <div className="grid grid-cols-2 gap-2">
+                    <div className="grid grid-cols-[minmax(0,1fr)_2rem_minmax(0,1fr)] items-center gap-1 rounded-xl bg-card">
                       {(['A', 'B'] as const).map((side) => (
+                        <Fragment key={side}>
+                        {side === 'B' && <Versus />}
                         <TeamButton
-                          key={side}
                           teams={teams}
                           game={game}
                           side={side}
@@ -150,21 +153,22 @@ export function PickGames({
                           pick={game.status === 'final' ? undefined : picks[game.id]}
                           onPick={(next) => onPick(game.id, next)}
                         />
+                        </Fragment>
                       ))}
                     </div>
                   </li>
                 ))}
             </ul>
-          </Card>
+          </Section>
         ))}
       </div>
 
-      <div id="standings" className="scroll-mt-4 lg:sticky lg:top-4">
+      <div id="standings" className="scroll-mt-4 lg:sticky lg:top-4 lg:border-l lg:border-line lg:pl-6">
         {standings}
       </div>
 
       {!standingsVisible && (
-        <div className="fixed inset-x-0 bottom-[calc(3.5rem+env(safe-area-inset-bottom))] z-30 border-t border-line bg-card px-3 py-2 shadow-[0_-4px_12px_rgb(0_0_0/0.06)] lg:hidden">
+        <div className="fixed inset-x-0 bottom-[calc(3.5rem+env(safe-area-inset-bottom))] z-30 border-t border-line bg-card px-3 py-2 lg:hidden">
           <div className="flex items-center gap-2">
             <div className="min-w-0 flex-1 text-sm" aria-live="polite">
               {myRow ? (
@@ -184,7 +188,7 @@ export function PickGames({
             <button
               type="button"
               onClick={() => document.getElementById('standings')?.scrollIntoView({ behavior: 'smooth' })}
-              className="min-h-10 shrink-0 rounded-lg bg-accent px-3 text-sm font-bold text-white"
+              className="min-h-10 shrink-0 rounded-full bg-accent px-4 text-sm font-bold text-page"
             >
               See standings
             </button>

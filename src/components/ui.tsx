@@ -4,15 +4,27 @@ import type { TeamInfo } from '../lib/types';
 
 export type TeamLookup = Record<string, TeamInfo>;
 
-export function Card({ children, className = '' }: { children: ReactNode; className?: string }) {
-  return <section className={`rounded-2xl border border-line bg-card p-4 ${className}`}>{children}</section>;
+/** A flat block of the page. Spacing and headings separate sections, not boxes. */
+export function Section({ children, className = '' }: { children: ReactNode; className?: string }) {
+  return <section className={className}>{children}</section>;
+}
+
+/** The small badge that says two things are playing each other. */
+export function Versus({ className = '' }: { className?: string }) {
+  return (
+    <span
+      className={`inline-flex size-8 shrink-0 items-center justify-center rounded-full border border-faint bg-raised text-xs font-extrabold text-ink ${className}`}
+    >
+      VS
+    </span>
+  );
 }
 
 export function Heading({ title, hint, action }: { title: string; hint?: ReactNode; action?: ReactNode }) {
   return (
     <div className="mb-3 flex items-start justify-between gap-3">
       <div className="min-w-0">
-        <h2 className="text-lg font-bold leading-tight">{title}</h2>
+        <h2 className="text-xl font-bold leading-tight tracking-tight">{title}</h2>
         {hint && <p className="mt-0.5 text-sm text-muted">{hint}</p>}
       </div>
       {action}
@@ -44,15 +56,15 @@ export function Segmented<T extends string>({
   onChange: (next: T) => void;
 }) {
   return (
-    <div role="group" aria-label={label} className="flex gap-1 rounded-xl bg-out-soft p-1">
+    <div role="group" aria-label={label} className="flex border-b border-line">
       {options.map((o) => (
         <button
           key={o.value}
           type="button"
           aria-pressed={o.value === value}
           onClick={() => onChange(o.value)}
-          className={`min-h-9 flex-1 whitespace-nowrap rounded-lg px-3 text-sm font-semibold ${
-            o.value === value ? 'bg-card text-ink shadow-sm' : 'text-muted'
+          className={`-mb-px min-h-10 flex-1 whitespace-nowrap border-b-2 px-3 text-sm font-semibold ${
+            o.value === value ? 'border-accent text-ink' : 'border-transparent text-muted hover:text-ink'
           }`}
         >
           {o.label}
@@ -76,7 +88,7 @@ export function QuietButton({
       type="button"
       onClick={onClick}
       disabled={disabled}
-      className="min-h-9 rounded-lg border border-line bg-card px-3 text-sm font-semibold disabled:opacity-40"
+      className="min-h-9 rounded-full bg-raised px-4 text-sm font-semibold disabled:opacity-40"
     >
       {children}
     </button>
@@ -98,7 +110,7 @@ export function TeamSelect({
       <select
         value={value}
         onChange={(e) => onChange(e.target.value)}
-        className="min-h-11 w-full rounded-xl border border-line bg-card px-3 text-base font-semibold"
+        className="min-h-11 w-full rounded-lg border border-line bg-card px-3 text-base font-semibold"
       >
         {teams.map((t) => (
           <option key={t.id} value={t.id}>

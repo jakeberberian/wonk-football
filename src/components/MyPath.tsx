@@ -3,7 +3,7 @@ import { PAYOUTS, PLAYOFF_SPOTS, PUNISHMENT } from '../lib/rules';
 import type { PathAnalysis, PathBucket, StandingRow, Standings, TiebreakOutlook } from '../lib/scenario';
 import { rootingGuide, type ClinchInfo, type SimulationResult } from '../lib/simulator';
 import type { Game, Side, TeamInfo } from '../lib/types';
-import { Card, Heading, TeamSelect, type TeamLookup } from './ui';
+import { Heading, Section, TeamSelect, type TeamLookup } from './ui';
 
 const sideTeam = (game: Game, side: Side) => (side === 'A' ? game.teamAId : game.teamBId);
 const otherTeam = (game: Game, side: Side) => (side === 'A' ? game.teamBId : game.teamAId);
@@ -57,15 +57,15 @@ export function MyPath({
 }) {
   if (!teamId || !analysis || !outlook) {
     return (
-      <Card className="mx-auto max-w-2xl">
+      <Section className="mx-auto max-w-2xl">
         <Heading title="Which team is yours?" hint="Pick once. This device will remember it." />
-        <ul className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+        <ul className="grid grid-cols-1 gap-x-6 sm:grid-cols-2">
           {teamList.map((t) => (
-            <li key={t.id}>
+            <li key={t.id} className="border-t border-line">
               <button
                 type="button"
                 onClick={() => onChooseTeam(t.id)}
-                className="min-h-14 w-full rounded-xl border border-line px-3 py-2 text-left hover:border-accent"
+                className="min-h-14 w-full px-2 py-2 text-left hover:bg-card"
               >
                 <b className="block text-sm">{t.name}</b>
                 <span className="text-xs text-muted">{t.manager}</span>
@@ -73,7 +73,7 @@ export function MyPath({
             </li>
           ))}
         </ul>
-      </Card>
+      </Section>
     );
   }
 
@@ -102,18 +102,18 @@ export function MyPath({
     : [];
 
   return (
-    <div className="mx-auto max-w-2xl space-y-4">
+    <div className="mx-auto max-w-2xl space-y-6">
       <TeamSelect teams={teamList} value={teamId} onChange={onChooseTeam} />
       {hasPicks && (
         <p className="text-sm text-muted">This page uses real results only. Your picks don’t change it.</p>
       )}
 
-      <Card className="text-center">
+      <Section className="text-center">
         {headline ? (
           <p className="text-2xl font-extrabold">{headline}</p>
         ) : (
           <>
-            <p className="text-5xl font-extrabold tabular-nums">{odds ? formatOdds(odds.playoff) : '…'}</p>
+            <p className="text-7xl font-extrabold tracking-tight tabular-nums text-accent">{odds ? formatOdds(odds.playoff) : '…'}</p>
             <p className="mt-1 text-base font-semibold">chance to make the playoffs</p>
           </>
         )}
@@ -135,10 +135,10 @@ export function MyPath({
             ))}
           </dl>
         )}
-      </Card>
+      </Section>
 
       {ownGames.length > 0 && !c.playoffClinched && !c.eliminated && (
-        <Card>
+        <Section className="border-t border-line pt-6">
           <Heading
             title="What your results mean"
             hint={ownGames.map((g, i) => `Week ${g.week}: ${opponents[i]}`).join(' · ')}
@@ -161,18 +161,18 @@ export function MyPath({
               );
             })}
           </ul>
-        </Card>
+        </Section>
       )}
 
       {!c.playoffClinched && !c.eliminated && !seasonOver && (
-        <Card>
+        <Section className="border-t border-line pt-6">
           <Heading title="Your most likely way in" />
           {analysis.plan ? (
             <>
               <ol className="space-y-2">
                 {playedOrder.map(({ step, game }) => (
                   <li key={step.gameId} className="flex items-start gap-2 text-sm">
-                    <span className="mt-0.5 shrink-0 rounded bg-out-soft px-1.5 text-xs font-bold text-out">
+                    <span className="mt-0.5 shrink-0 rounded bg-raised px-1.5 text-xs font-bold text-muted">
                       Wk {game.week}
                     </span>
                     <span>
@@ -206,7 +206,7 @@ export function MyPath({
               <button
                 type="button"
                 onClick={onTryScenario}
-                className="mt-3 min-h-11 w-full rounded-xl bg-accent px-4 text-sm font-bold text-white"
+                className="mt-4 min-h-11 w-full rounded-full bg-accent px-4 text-sm font-bold text-page"
               >
                 See it in the standings
               </button>
@@ -214,11 +214,11 @@ export function MyPath({
           ) : (
             <p className="text-sm">There’s no combination of results left that gets you in.</p>
           )}
-        </Card>
+        </Section>
       )}
 
       {analysis.plan && analysis.mustHappen.length > 0 && !c.playoffClinched && !c.eliminated && (
-        <Card>
+        <Section className="border-t border-line pt-6">
           <Heading title="Must happen" hint="You can’t get in without every one of these." />
           <ul className="space-y-1 text-sm">
             {analysis.mustHappen.map(({ gameId, side }) => {
@@ -231,11 +231,11 @@ export function MyPath({
               );
             })}
           </ul>
-        </Card>
+        </Section>
       )}
 
       {roots.length > 0 && !c.playoffClinched && !c.eliminated && (
-        <Card>
+        <Section className="border-t border-line pt-6">
           <Heading title="Who to root for" hint="The other games that move your odds the most." />
           <ul className="divide-y divide-line">
             {roots.map((r) => {
@@ -252,11 +252,11 @@ export function MyPath({
               );
             })}
           </ul>
-        </Card>
+        </Section>
       )}
 
       {!seasonOver && !c.eliminated && outlook.rivals.length > 0 && (
-        <Card>
+        <Section className="border-t border-line pt-6">
           <Heading title="Tiebreaker check" hint="Total points settle tied records." />
           <p className="text-sm">
             {ahead.length === 0 ? (
@@ -271,17 +271,17 @@ export function MyPath({
               </>
             )}
           </p>
-        </Card>
+        </Section>
       )}
 
       {odds && !c.playoffClinched && (
-        <Card>
+        <Section className="border-t border-line pt-6">
           <Heading title="If you miss the playoffs" />
           <p className="text-sm">
             You drop into the consolation bracket (seeds 7–12). Winning it pays <b>${PAYOUTS[7]}</b>. Finishing 12th
             means the <b>{PUNISHMENT.toLowerCase()}</b>.
           </p>
-        </Card>
+        </Section>
       )}
     </div>
   );

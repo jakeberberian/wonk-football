@@ -3,18 +3,18 @@ import { formatOdds, formatPoints, formatRecord, formatWhole } from '../lib/form
 import type { StandingRow, Standings as Table } from '../lib/scenario';
 import { BYE_SPOTS, PLAYOFF_SPOTS } from '../lib/rules';
 import type { ClinchInfo, SimulationResult } from '../lib/simulator';
-import { Card, Heading, StatusPill, type TeamLookup } from './ui';
+import { Heading, Section, StatusPill, type TeamLookup } from './ui';
 
 const COLUMNS = 'grid grid-cols-[1.75rem_minmax(0,1fr)_4.25rem_3.25rem] items-center gap-x-2';
 
 function Cutline({ label, strong }: { label: string; strong?: boolean }) {
   return (
     <div className="flex items-center gap-2 py-1" role="presentation">
-      <span className={`h-0 flex-1 border-t ${strong ? 'border-ink' : 'border-dashed border-faint'}`} />
-      <span className={`text-[11px] font-semibold uppercase tracking-wide ${strong ? 'text-ink' : 'text-muted'}`}>
+      <span className={`h-0 flex-1 border-t ${strong ? 'border-accent' : 'border-dashed border-faint'}`} />
+      <span className={`text-xs font-semibold ${strong ? 'text-accent' : 'text-muted'}`}>
         {label}
       </span>
-      <span className={`h-0 flex-1 border-t ${strong ? 'border-ink' : 'border-dashed border-faint'}`} />
+      <span className={`h-0 flex-1 border-t ${strong ? 'border-accent' : 'border-dashed border-faint'}`} />
     </div>
   );
 }
@@ -54,11 +54,11 @@ export function Standings({
         : `With your ${pickedCount} pick${pickedCount === 1 ? '' : 's'}`;
 
   return (
-    <Card className="!px-2 sm:!px-4">
-      <div className="px-2 sm:px-0">
+    <Section className="-mx-2">
+      <div className="px-2">
         <Heading title="Standings" hint={hint} />
       </div>
-      <div className={`${COLUMNS} px-2 pb-1 text-[11px] font-semibold uppercase tracking-wide text-muted`}>
+      <div className={`${COLUMNS} border-b border-line px-2 pb-1.5 text-xs text-muted`}>
         <span>#</span>
         <span>Team</span>
         <span className="text-right">Record</span>
@@ -114,10 +114,10 @@ export function Standings({
           );
         })}
       </ol>
-      <p className="mt-2 px-2 text-xs text-muted sm:px-0">
+      <p className="mt-3 px-2 text-xs text-muted">
         Record shows total points underneath. Tied records are ordered by points.
         {table.projectedPoints && ' “~” means expected points are included for games not played yet.'}
       </p>
-    </Card>
+    </Section>
   );
 }

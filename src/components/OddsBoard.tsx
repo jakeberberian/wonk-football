@@ -1,20 +1,20 @@
 'use client';
 
-import { useState, type ReactNode } from 'react';
+import { Fragment, useState, type ReactNode } from 'react';
 import { CLOSE_MARGIN } from '../lib/markets';
 import { PAYOUTS, PUNISHMENT } from '../lib/rules';
 import { formatLine, gameLines, priceText, GAME_OVERROUND, OUTRIGHT_OVERROUND } from '../lib/odds';
 import type { ClinchInfo, GameModel, SimulationResult, TeamOdds } from '../lib/simulator';
 import type { Game } from '../lib/types';
-import { Card, Heading, Segmented, type TeamLookup } from './ui';
+import { Heading, Section, Segmented, Versus, type TeamLookup } from './ui';
 
 type View = 'games' | 'futures' | 'props';
 
 function Price({ label, price }: { label?: string; price: string }) {
   return (
-    <span className="flex min-h-12 flex-col items-center justify-center rounded-lg bg-out-soft px-1 leading-tight">
+    <span className="flex min-h-12 flex-col items-center justify-center rounded-lg bg-raised px-1 leading-tight">
       {label && <span className="text-xs text-muted">{label}</span>}
-      <span className="text-sm font-bold tabular-nums">{price}</span>
+      <span className="text-sm font-bold tabular-nums text-accent">{price}</span>
     </span>
   );
 }
@@ -36,9 +36,7 @@ function GameBoard({
   const [chosen, setChosen] = useState<string | null>(null);
   if (!weeks.length) {
     return (
-      <Card>
-        <p className="text-sm">No games are open for lines right now.</p>
-      </Card>
+      <p className="text-sm">No games are open for lines right now.</p>
     );
   }
   const week = chosen !== null && weeks.includes(Number(chosen)) ? Number(chosen) : weeks[0];
@@ -55,6 +53,12 @@ function GameBoard({
           options={weeks.map((w) => ({ value: String(w), label: `Week ${w}` }))}
         />
       )}
+      <div className={`${columns} px-3 pt-1 text-center text-xs text-muted`}>
+        <span />
+        <span>Spread</span>
+        <span>Total</span>
+        <span>Money</span>
+      </div>
       {games
         .filter((g) => g.week === week && g.status !== 'final')
         .sort((x, y) => Number(has(y, myTeamId)) - Number(has(x, myTeamId)))
@@ -81,15 +85,17 @@ function GameBoard({
             },
           ];
           return (
-            <Card key={game.id} className="!p-3">
-              <div className={`${columns} mb-1 text-center text-[11px] font-semibold uppercase tracking-wide text-muted`}>
-                <span className="text-left">{game.status === 'live' ? 'Live' : ''}</span>
-                <span>Spread</span>
-                <span>Total</span>
-                <span>Money</span>
-              </div>
-              {rows.map((r) => (
-                <div key={r.id} className={`${columns} py-0.5`} data-line={r.id}>
+            <div key={game.id} className="rounded-xl bg-card p-3">
+              {rows.map((r, i) => (
+                <Fragment key={r.id}>
+                {i === 1 && (
+                  <div className="my-1.5 flex items-center gap-2">
+                    <Versus />
+                    <span className="h-px flex-1 bg-faint/40" />
+                    {game.status === 'live' && <span className="text-xs font-bold text-bye">Live</span>}
+                  </div>
+                )}
+                <div className={columns} data-line={r.id}>
                   <span className="min-w-0">
                     <span className="line-clamp-2 text-sm font-bold leading-tight">{teams[r.id].name}</span>
                     <span className="text-xs text-muted">Model: {r.expected.toFixed(1)}</span>
@@ -98,8 +104,9 @@ function GameBoard({
                   <Price label={r.totalLabel} price={price(r.totalProb)} />
                   <Price price={price(r.win)} />
                 </div>
+                </Fragment>
               ))}
-            </Card>
+            </div>
           );
         })}
     </div>
@@ -221,16 +228,16 @@ function Futures({
     .sort((x, y) => Number(x.settled === 'no') - Number(y.settled === 'no') || y.p - x.p);
 
   return (
-    <Card>
-      <div className="-mx-1 mb-3 flex flex-wrap gap-1.5 px-1" role="group" aria-label="Market">
+    <Section>
+      <div className="mb-5 flex flex-wrap gap-1.5" role="group" aria-label="Market">
         {FUTURES.map((m) => (
           <button
             key={m.key}
             type="button"
             aria-pressed={m.key === key}
             onClick={() => setKey(m.key)}
-            className={`min-h-9 rounded-full border px-3 text-sm font-semibold ${
-              m.key === key ? 'border-accent bg-accent text-white' : 'border-line'
+            className={`min-h-9 rounded-full px-3.5 text-sm font-semibold ${
+              m.key === key ? 'bg-accent text-page' : 'bg-card text-muted hover:text-ink'
             }`}
           >
             {m.label}
@@ -239,7 +246,7 @@ function Futures({
       </div>
       <Heading title={market.title} />
       {market.yesNo && (
-        <div className="grid grid-cols-[minmax(0,1fr)_5rem_5rem] gap-1.5 pb-1 text-center text-[11px] font-semibold uppercase tracking-wide text-muted">
+        <div className="grid grid-cols-[minmax(0,1fr)_5rem_5rem] gap-1.5 pb-1 text-center text-xs text-muted">
           <span />
           <span>Yes</span>
           <span>No</span>
@@ -267,7 +274,7 @@ function Futures({
           </li>
         ))}
       </ul>
-    </Card>
+    </Section>
   );
 }
 
@@ -349,18 +356,18 @@ function Props({
   const share = (results: string) => (mine.find((p) => p.results === results)?.samples ?? 0) / sim.iterations;
 
   return (
-    <div className="space-y-3">
+    <div className="space-y-6">
       {myTeamId && mine.length === 4 && isOpen(share('WW')) && (
-        <Card>
+        <Section>
           <Heading title={`${teams[myTeamId].name} specials`} />
           <ul>
             <TwoWay question="Wins out" hold={hold} options={[['Yes', share('WW')], ['No', 1 - share('WW')]]} />
             <TwoWay question="Loses out" hold={hold} options={[['Yes', share('LL')], ['No', 1 - share('LL')]]} />
           </ul>
-        </Card>
+        </Section>
       )}
 
-      <Card>
+      <Section className="border-t border-line pt-6">
         <Heading title="Season specials" />
         <ul>
           {specials
@@ -380,10 +387,10 @@ function Props({
             }))}
           />
         )}
-      </Card>
+      </Section>
 
       {weeks.map((w) => (
-        <Card key={w.week}>
+        <Section key={w.week} className="border-t border-line pt-6">
           <Heading title={`Week ${w.week} novelties`} />
           <ul>
             <TwoWay
@@ -420,7 +427,7 @@ function Props({
             hold={hold}
             rows={Object.entries(w.lowScorer).map(([id, p]) => ({ key: id, name: teams[id].name, p }))}
           />
-        </Card>
+        </Section>
       ))}
     </div>
   );
@@ -445,8 +452,8 @@ export function OddsBoard({
   const [hold, setHold] = useState(true);
 
   return (
-    <div className="mx-auto max-w-2xl space-y-3">
-      <Card>
+    <div className="mx-auto max-w-2xl space-y-4">
+      <Section>
         <Heading title="Wonk Sportsbook" hint="Just for fun. No bets are taken. Your picks don’t move these lines." />
         <Segmented
           label="Market type"
@@ -462,19 +469,27 @@ export function OddsBoard({
           <input type="checkbox" checked={!hold} onChange={(e) => setHold(!e.target.checked)} className="size-4 accent-accent" />
           Show fair odds (no house edge)
         </label>
-      </Card>
+      </Section>
       {view === 'games' && (
         <GameBoard games={games} models={models} teams={teams} hold={hold} myTeamId={myTeamId} />
       )}
       {view !== 'games' && !sim && (
-        <Card>
-          <p className="text-sm text-muted">Pricing the board…</p>
-        </Card>
+        <p className="text-sm text-muted">Pricing the board…</p>
       )}
       {view === 'futures' && sim && (
         <Futures sim={sim} clinch={clinch} teams={teams} hold={hold} myTeamId={myTeamId} />
       )}
       {view === 'props' && sim && <Props sim={sim} teams={teams} hold={hold} myTeamId={myTeamId} />}
+      <details className="border-t border-line pt-2">
+        <summary className="min-h-10 py-2 text-sm font-semibold text-muted">How the odds work</summary>
+        <ul className="list-disc space-y-1 pl-5 text-sm text-muted">
+          <li>Only real scores from this season are used. No Yahoo projections.</li>
+          <li>Each team’s strength is its scoring average, pulled partway toward the league average.</li>
+          <li>The season, playoffs and consolation bracket are played out 15,000 times.</li>
+          <li>Injuries, byes, trades and lineup changes aren’t known to the model.</li>
+          <li>While games are live, points scored count in full and the rest of the lineup is still estimated.</li>
+        </ul>
+      </details>
     </div>
   );
 }

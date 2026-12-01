@@ -44,7 +44,7 @@ function TeamButton({
         selected ? 'border-accent bg-accent text-white' : 'border-line bg-card'
       } ${dimmed ? 'opacity-55' : ''} ${!final && !selected ? 'hover:border-accent' : ''}`}
     >
-      <span className="line-clamp-2 text-sm font-bold leading-tight">
+      <span className="line-clamp-3 break-words text-sm font-bold leading-tight">
         {selected && '✓ '}
         {teams[teamId].name}
       </span>

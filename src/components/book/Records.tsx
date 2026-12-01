@@ -1,6 +1,6 @@
 'use client';
 
-import { describeBet, type Bet, type BookState } from '../../lib/book';
+import { describeBet, type Bet, type BookState, type LeaderRow } from '../../lib/book';
 import { formatPrice } from '../../lib/odds';
 import type { Game } from '../../lib/types';
 import { Heading, Section, type TeamLookup } from '../ui';
@@ -100,18 +100,22 @@ export function MyBets({ state, games, teams }: { state: BookState; games: reado
 
 export function Leaders({ state, games, teams }: { state: BookState; games: readonly Game[]; teams: TeamLookup }) {
   const { bankroll } = state.settings;
-  const rows = state.leaderboard;
+  // Only teams with at least one bet can win the prize, so they rank first.
+  const placed = (r: LeaderRow) => r.placed ?? r.won + r.lost + r.open;
+  const rows = [...state.leaderboard].sort((a, b) => Number(placed(b) > 0) - Number(placed(a) > 0) || b.total - a.total);
+  const eligible = rows.filter((r) => placed(r) > 0);
   const weeks = [...new Set(state.revealed.map((b) => b.week))].sort((a, b) => b - a);
   return (
     <div className="space-y-6">
       <Section>
         <Heading
           title="Leaderboard"
-          hint="Most Wonk Bucks after Week 17 picks their Week 1 opponent. Open bets count at what was staked."
+          hint="Most Wonk Bucks after Week 17 picks their Week 1 opponent. Place at least one bet to qualify. Open bets count at what was staked."
         />
         <ol>
           {rows.map((r) => {
-            const rank = 1 + rows.filter((o) => o.total > r.total).length;
+            const qualifies = placed(r) > 0;
+            const rank = qualifies ? 1 + eligible.filter((o) => o.total > r.total).length : null;
             const joined = state.claimed.includes(r.teamId);
             const record = `${r.won} won, ${r.lost} lost${r.open ? `, ${r.open} open` : ''}`;
             return (
@@ -122,11 +126,11 @@ export function Leaders({ state, games, teams }: { state: BookState; games: read
                   state.me?.teamId === r.teamId ? 'bg-accent-soft' : ''
                 }`}
               >
-                <span className="pl-1 text-sm font-bold tabular-nums">{rank}</span>
+                <span className="pl-1 text-sm font-bold tabular-nums">{rank ?? '–'}</span>
                 <span className="min-w-0">
                   <span className="block truncate text-sm font-bold">{teams[r.teamId].name}</span>
                   <span className="block text-xs text-muted">
-                    {r.won + r.lost + r.open ? record : joined ? 'No bets yet' : 'Not signed up'}
+                    {r.won + r.lost + r.open ? record : joined ? 'No bets yet' : 'Not signed up'}{!qualifies && joined ? ' · bet to qualify' : ''}
                   </span>
                 </span>
                 <span

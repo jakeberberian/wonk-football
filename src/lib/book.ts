@@ -145,6 +145,8 @@ export interface LeaderRow {
   open: number;
   won: number;
   lost: number;
+  /** Bets placed, not counting any the commissioner cancelled. One makes a team prize-eligible. */
+  placed: number;
 }
 
 export interface BookSettings {
@@ -472,10 +474,7 @@ export function blockedReason(
     const againstMe = line.market === 'total' ? line.pick === 'under' : line.pick !== me;
     return againstMe ? OWN : null;
   }
-  const opponent = mine ? (mine.teamAId === me ? mine.teamBId : mine.teamAId) : null;
-  if (((line.market === 'mile' || line.market === 'low_scorer') && line.pick === me) || (line.market === 'top_scorer' && line.pick === opponent)) {
-    return OWN;
-  }
+  if ((line.market === 'mile' || line.market === 'low_scorer') && line.pick === me) return OWN;
   const seed = currentSeed(games, me);
   const againstSeed =
     (line.market === 'top_seed_title' && line.pick === 'no' && seed === 1) ||

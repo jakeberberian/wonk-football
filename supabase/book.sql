@@ -541,13 +541,14 @@ begin
         with ledger as materialized (select * from book_ledger())
         select jsonb_agg(jsonb_build_object(
           'teamId', t.id,
-          'total', x.total, 'open', x.open, 'won', x.won, 'lost', x.lost) order by x.total desc, t.id)
+          'total', x.total, 'open', x.open, 'won', x.won, 'lost', x.lost, 'placed', x.placed) order by x.total desc, t.id)
         from teams t cross join lateral (
           select (settings ->> 'bankroll')::numeric
                    + coalesce(sum(l.paid - (l.bet).stake) filter (where l.result <> 'open'), 0) as total,
                  count(*) filter (where l.result = 'open') as open,
                  count(*) filter (where l.result = 'won') as won,
-                 count(*) filter (where l.result = 'lost') as lost
+                 count(*) filter (where l.result = 'lost') as lost,
+        count(*) filter (where not (l.bet).voided) as placed
           from ledger l where (l.bet).team_id = t.id
         ) x),
       'revealed', (
@@ -735,7 +736,7 @@ begin
         return jsonb_build_object('error', 'You can''t bet against your own team.');
       end if;
     else
-      if (m in ('mile', 'low_scorer') and chosen = me) or (m = 'top_scorer' and chosen = opponent) then
+      if m in ('mile', 'low_scorer') and chosen = me then
         return jsonb_build_object('error', 'You can''t bet against your own team.');
       end if;
       select s.place into my_seed from book_standings() s where s.team = me;

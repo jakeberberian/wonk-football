@@ -100,7 +100,7 @@ Rules the database enforces:
   creates the PIN. Five wrong tries lock the name for an hour.
 - $250 per game or champion pick, $100 on each other pick.
 - Parlays: 2 or 3 game lines from different matchups, $100 a week in total.
-- No betting against your own team (the other side or the under in your game, your opponent to top-score your week, yourself to finish last or in the mile). Every other bet is open, including futures on this week's opponent.
+- No betting against your own team (the other side or the under in your game, yourself to have the week's lowest score, finish last or lose the mile). Every other bet is open, including futures on this week's opponent.
 - Others see a week's bets after it closes.
 
 Pricing lives in `src/lib/odds.ts`:

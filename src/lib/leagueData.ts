@@ -6,7 +6,7 @@
  */
 import { SAMPLE_LEAGUE } from '../data/sampleLeague';
 import { validateLeague } from './season';
-import type { Game, LeagueData, RosterOutlook, TeamInfo, Trade, TradeSide, TradedPlayer } from './types';
+import type { Game, LeagueData, RosterOutlook, TeamInfo, Trade, TradeSide, TradedPlayer, TradeTake } from './types';
 
 /** How often the live site checks for new scores, in seconds. */
 export const REFRESH_SECONDS = 60;
@@ -71,6 +71,18 @@ export function isGraded(side: TradeSide): boolean {
   );
 }
 
+/** A take is optional. Anything malformed is dropped and the trade keeps its plain headline. */
+function parseTake(value: unknown): TradeTake | undefined {
+  if (!isObject(value) || !isText(value.headline) || !Array.isArray(value.body) || !value.body.every(isText)) return undefined;
+  const grades = isObject(value.grades) && Object.values(value.grades).every(isText) ? (value.grades as Record<string, string>) : undefined;
+  return {
+    headline: value.headline,
+    body: value.body as string[],
+    ...(grades ? { grades } : {}),
+    ...(isText(value.curve) ? { curve: value.curve } : {}),
+  };
+}
+
 function isTrade(value: unknown): value is Trade {
   return (
     isObject(value) &&
@@ -108,7 +120,12 @@ export function parseLeague(value: unknown): LeagueData {
     updatedLabel: isText(updatedLabel) ? updatedLabel : '',
     teams,
     games: cleaned,
-    trades,
+    trades: isObject(value.takes)
+      ? trades.map((t) => {
+          const take = parseTake((value.takes as Record<string, unknown>)[t.id]);
+          return take ? { ...t, take } : t;
+        })
+      : trades,
     outlook: isOutlook(value.outlook, teams.map((t) => t.id)) ? value.outlook : undefined,
     isSample: false,
   };

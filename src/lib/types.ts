@@ -47,12 +47,24 @@ export interface TradeSide {
   throughWeek?: number;
 }
 
+/** The written take on a trade, kept in the league database next to the grades. */
+export interface TradeTake {
+  headline: string;
+  /** A few short paragraphs. */
+  body: string[];
+  /** Grades to show in place of the computed ones, by team id. */
+  grades?: Record<string, string>;
+  /** Shown under the take, such as a note about how a side was graded. */
+  curve?: string;
+}
+
 export interface Trade {
   id: string;
   /** ISO date, e.g. "2026-11-21". */
   date: string;
   status: 'completed' | 'vetoed';
   sides: TradeSide[];
+  take?: TradeTake;
 }
 
 /**

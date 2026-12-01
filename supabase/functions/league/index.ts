@@ -50,6 +50,7 @@ Deno.serve(async (request: Request) => {
       })),
       trades: trades.map((t) => ({ id: t.id, date: t.traded_on, status: t.status, sides: t.sides })),
       outlook: info.find((row) => row.key === 'roster_outlook')?.value,
+      takes: info.find((row) => row.key === 'trade_takes')?.value,
     });
   } catch (error) {
     console.error(error);

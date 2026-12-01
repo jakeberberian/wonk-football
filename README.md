@@ -77,10 +77,10 @@ set at the top of the script.
 
 ## Wonk Sportsbook
 
-Play money only. It replaces the Odds tab. The live site hides it; preview
-deployments show it (set `SHOW_ODDS` in `src/app/page.tsx` to turn it on
-everywhere). **Previews use the same database as the live site**, so clear test
-accounts and bets before launch.
+Play money only. It replaces the Odds tab and shows on the live site. Set
+`SHOW_ODDS` to false in `src/app/page.tsx` to hide it again (previews always
+show it). **Previews use the same database as the live site**, so anything
+placed on a preview is real.
 
 Setup: run `supabase/book.sql` once, deploy `supabase/functions/book` with JWT
 verification on, and keep `LEAGUE_DATA_URL` and `LEAGUE_DATA_KEY` set for the

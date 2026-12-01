@@ -1,6 +1,6 @@
 // Read-only league feed for the website. It uses the service role key that
 // Supabase gives every function, so the tables can stay closed to public keys.
-// Anyone with this URL can read the feed, so the URL is kept out of Git.
+// Callers must send a project key; the URL and key live in host settings, not Git.
 
 const BASE = Deno.env.get('SUPABASE_URL')!;
 const KEY = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!;

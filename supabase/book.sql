@@ -171,27 +171,33 @@ alter table public.book_bets
   add column if not exists cashout_margin numeric(5, 4);
 
 -- The price of a parlay, or null if it isn't allowed. Same rules as parlayPrice()
--- in src/lib/odds.ts: two or three legs, part of the multiplied winnings paid,
--- rounded toward the house, +2500 at the longest.
+-- in src/lib/odds.ts: two or three legs, the legs' payouts multiplied, then the
+-- book keeps a margin of the multiplied payout: 20% with two legs, 30% with
+-- three, and 5 points more each time the payout doubles past 4x, up to 50%.
+-- Rounded toward the house,
+-- +2500 at the longest.
 create or replace function public.book_parlay_price(prices int[]) returns int
 language plpgsql immutable as $$
 declare
-  share numeric := case array_length(prices, 1) when 2 then 0.75 when 3 then 0.55 end;
-  product numeric := 1;
-  best numeric := 0;
+  legs int := array_length(prices, 1);
+  product double precision := 1;
+  best double precision := 0;
   p int;
-  paid numeric;
-  raw numeric;
-  size numeric;
+  margin double precision;
+  paid double precision;
+  raw double precision;
+  size double precision;
   step int;
   result int;
 begin
-  if share is null then return null; end if;
+  if legs is null or legs < 2 or legs > 3 then return null; end if;
   foreach p in array prices loop
-    product := product * public.book_decimal(p);
-    best := greatest(best, public.book_decimal(p));
+    product := product * public.book_decimal(p)::double precision;
+    best := greatest(best, public.book_decimal(p)::double precision);
   end loop;
-  paid := 1 + (product - 1) * share;
+  margin := least(0.50, case legs when 2 then 0.20 else 0.30 end + 0.05 * greatest(0, ln(product / 4) / ln(2::double precision)));
+  paid := product * (1 - margin);
+  if paid <= 1 then return null; end if;
   raw := case when paid >= 2 then (paid - 1) * 100 else -100 / (paid - 1) end;
   size := abs(raw);
   step := case when size < 200 then 5 when size < 500 then 10 when size < 1000 then 25 when size < 5000 then 100 else 500 end;
@@ -730,8 +736,8 @@ begin
   return (
     with cfg as (
       select
-        coalesce((rk ->> 'maxLiability')::numeric, 1000) as cap_core,
-        coalesce((rk ->> 'maxPropLiability')::numeric, 500) as cap_prop,
+        coalesce((rk ->> 'maxLiability')::numeric, 5000) as cap_core,
+        coalesce((rk ->> 'maxPropLiability')::numeric, 2500) as cap_prop,
         coalesce((rk ->> 'shortenFrom')::numeric, 0.5) as sfrom,
         coalesce((rk ->> 'maxShorten')::numeric, 0.10) as smax,
         coalesce((rk ->> 'dangerAt')::numeric, 0.9) as danger,
@@ -1142,7 +1148,7 @@ begin
         select jsonb_build_object('bets', count(*), 'stake', coalesce(sum(b.stake), 0),
                                   'returns', coalesce(sum(public.book_return(b.stake, b.price)), 0),
                                   'who', coalesce(jsonb_agg(jsonb_build_object('teamId', b.team_id, 'stake', b.stake,
-                                          'price', b.price, 'decimal', b.decimal_price, 'legs', jsonb_array_length(b.legs), 'at', b.placed_at)
+                                          'price', b.price, 'decimal', b.decimal_price, 'legs', jsonb_array_length(b.legs), 'legList', b.legs, 'at', b.placed_at)
                                           order by b.placed_at), '[]'::jsonb))
         from book_bets b
         where not b.voided and b.legs is not null and public.book_result(b) = 'open'));
@@ -1345,7 +1351,7 @@ begin
     where b.legs is not null and not b.voided and b.cashed_out is null and public.book_result(b) = 'open';
     if coalesce((settings -> 'risk' ->> 'enabled')::boolean, true)
        and already + (public.book_return(stake::int, total_price) - stake)
-           > coalesce((settings -> 'risk' ->> 'maxParlayLiability')::numeric, 3000) then
+           > coalesce((settings -> 'risk' ->> 'maxParlayLiability')::numeric, 10000) then
       return jsonb_build_object('error', 'Parlays are full right now. Try a smaller one, or a single bet.', 'suspended', true);
     end if;
     select (settings ->> 'bankroll')::numeric + coalesce(sum(l.paid - (l.bet).stake), 0) into available

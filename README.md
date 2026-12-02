@@ -126,15 +126,15 @@ Risk rules (`book_priced_lines`) sit on top of the movement and are checked
 again on every bet, so they hold even if two people bet at once:
 
 - Each pool of money (a game's moneyline, the champion market, a week's top
-  scorer) has a limit on what one outcome can cost the book: $1,000 on game
-  lines and the champion, $500 on everything else. Long shots get little room,
+  scorer) has a limit on what one outcome can cost the book: $5,000 on game
+  lines and the champion, $2,500 on everything else. Long shots get little room,
   and a bet over the room left is refused with the amount that is left.
 - From half of the limit, the heavy side's price shortens on its own, up to 10%
   of chance at the limit. At 90% of the limit the line goes down. It comes back
   when bets come off, or when someone cashes out.
 - Heavy one-sided money in a few minutes ($300 net in 10) takes the whole pool
   down until the window passes.
-- All open parlays together can cost up to $3,000 if they all hit.
+- All open parlays together can cost up to $10,000 if they all hit.
 - The commissioner can take a pool down by hand, keep a line up past the
   automatic rules, or turn the rules off, from the Liabilities menu.
 - Tune it under `league_info` key `book`, field `risk`: `maxLiability`,
@@ -152,7 +152,8 @@ that has gone short. Everything is kept on the bet (`cashed_out`, `cashout_value
 `cashout_margin`) and in the odds log. Tune it under `league_info` key `book`,
 field `cashout`: `enabled`, `margin`, `minAgeMinutes`, `futures`.
 
-Commissioner only: Liabilities (worst case by line, who has the money, who is
+Commissioner only: the Book tab (what the open bets could cost and how the book is
+doing, with charts) and the commissioner menu: Liabilities (worst case by line, who has the money, who is
 beating the market), Odds history and All bets, with a CSV download. The
 database has the same rows as `book_bet_fact` and `book_leg_fact`. Prices are
 kept as American and decimal.
@@ -163,8 +164,10 @@ Pricing lives in `src/lib/odds.ts`:
   curve for props and a bigger one again for futures. Even spreads, totals and
   moneylines are -120. An even yes-or-no prop is -170.
 - Nothing pays longer than +2500.
-- A parlay pays 75% of the multiplied winnings with two legs and 55% with three.
-  `supabase/book.sql` repeats this math, so change both together.
+- A parlay keeps a margin off the multiplied payout: 20% with two legs, 30% with
+  three, plus 5 points each time the payout doubles past 4x, up to 50%. So long
+  shots pay the least of their fair price. `supabase/book.sql` repeats this math,
+  so change both together.
 
 To cancel a mistake, set `voided` to true on the row in `book_bets`. To reset the
 commissioner's PIN, delete that row in `book_accounts`.

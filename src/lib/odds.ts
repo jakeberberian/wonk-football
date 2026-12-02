@@ -91,11 +91,16 @@ export function americanOdds(p: number): number {
 
 /**
  * Parlays: two or three game lines from different matchups. The legs' payouts
- * are multiplied, then only part of the winnings is paid, and less of it with a
- * third leg. At -120 a leg that is about +175 for two (fair is +300) and +280
- * for three (fair is +700). Also in book.sql.
+ * are multiplied, then the book keeps a margin of that payout: 20% with two legs,
+ * 30% with three, and 5 points more each time the payout doubles past 4x, up to
+ * 50%. At -120 a leg that is about +165 for two (fair is +300) and +310 for
+ * three (fair is +700). Also in book.sql.
  */
-export const PARLAY = { minLegs: 2, maxLegs: 3, payout: { 2: 0.75, 3: 0.55 } } as const;
+export const PARLAY = { minLegs: 2, maxLegs: 3, baseMargin: { 2: 0.2, 3: 0.3 }, longShotStep: 0.05, maxMargin: 0.5, startsAt: 4 } as const;
+
+/** The share of a parlay's multiplied payout the book keeps. */
+export const parlayMargin = (product: number, legs: number): number =>
+  Math.min(PARLAY.maxMargin, (legs === 2 ? PARLAY.baseMargin[2] : PARLAY.baseMargin[3]) + PARLAY.longShotStep * Math.max(0, Math.log(product / PARLAY.startsAt) / Math.log(2)));
 
 /** What $1 returns at a price, stake included. */
 export const decimalOdds = (price: number): number => (price > 0 ? 1 + price / 100 : 1 + 100 / -price);
@@ -108,10 +113,11 @@ export const formatDecimal = (price: number): string => decimalOdds(price).toFix
  * or a combination that would pay no more than its best leg on its own.
  */
 export function parlayPrice(prices: readonly number[]): number | null {
-  const share = (PARLAY.payout as Record<number, number>)[prices.length];
-  if (!share) return null;
+  if (prices.length < PARLAY.minLegs || prices.length > PARLAY.maxLegs) return null;
   const each = prices.map(decimalOdds);
-  const paid = 1 + (each.reduce((product, d) => product * d, 1) - 1) * share;
+  const product = each.reduce((p, d) => p * d, 1);
+  const paid = product * (1 - parlayMargin(product, prices.length));
+  if (paid <= 1) return null;
   const raw = paid >= 2 ? (paid - 1) * 100 : -100 / (paid - 1);
   const rounded = Math.min(LONGEST_PRICE, Math.max(SHORTEST_PRICE, roundPrice(raw)));
   const price = rounded === -100 ? 100 : rounded;

@@ -250,7 +250,16 @@ export interface ExposureParlays {
   stake: number;
   /** Paid out, stake included, if every parlay hits. */
   returns: number;
-  who: Array<{ teamId: string; stake: number; price: number; decimal: number; legs: number; at: string }>;
+  who: Array<{
+    teamId: string;
+    stake: number;
+    price: number;
+    decimal: number;
+    legs: number;
+    /** Each leg as taken. Older rows may be missing this. */
+    legList?: Array<{ key: string; market: Market; gameId: string; pick: string; line: number | null; price: number }>;
+    at: string;
+  }>;
 }
 
 /** One change to a price or number, as logged. */

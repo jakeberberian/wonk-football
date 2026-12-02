@@ -8,13 +8,14 @@ import type { GameModel, SimulationResult, TeamRecord } from '../lib/simulator';
 import type { Game, TeamInfo } from '../lib/types';
 import { AdminButton, CommissionerTools, needsLines, SignIn, Wallet, type Act } from './book/Account';
 import { BetSlip } from './book/BetSlip';
+import { Bookmaker } from './book/Bookmaker';
 import { FuturesBoard, GameLinesBoard, PropsBoard } from './book/Markets';
 import { easternTime, type Counter } from './book/parts';
 import { ParlaySlip } from './book/ParlaySlip';
 import { Leaders, MyBets } from './book/Records';
 import { Heading, Section, Segmented, type TeamLookup } from './ui';
 
-type View = 'games' | 'props' | 'futures' | 'mine' | 'leaders';
+type View = 'games' | 'props' | 'futures' | 'mine' | 'leaders' | 'book';
 
 /** Used only for the read-only preview when betting isn't set up. */
 const PREVIEW_SETTINGS = { commissioner: '', bankroll: 1000, maxStake: 250, maxPropStake: 100, maxParlayStake: 100 };
@@ -79,7 +80,8 @@ export function Sportsbook({
   const me = state?.me?.teamId ?? null;
   const looking = guest && state !== null && !state.me;
   // A guest has no bets to show.
-  const view: View = looking && chosenView === 'mine' ? 'games' : chosenView;
+  const banker = state?.me?.commissioner === true;
+  const view: View = (looking && chosenView === 'mine') || (chosenView === 'book' && !banker) ? 'games' : chosenView;
   const weekGames = useMemo(() => games.filter((g) => g.week === week), [games, week]);
 
   const blocked = (line: BoardLine) => (me && week !== null ? blockedReason(line, me, week, games) : null);
@@ -297,6 +299,7 @@ export function Sportsbook({
           { value: 'futures', label: 'Futures' },
           ...(looking ? [] : [{ value: 'mine' as const, label: 'My Bets' }]),
           { value: 'leaders', label: 'Leaders' },
+          ...(banker ? [{ value: 'book' as const, label: 'Book' }] : []),
         ]}
       />
 
@@ -325,6 +328,7 @@ export function Sportsbook({
       {(view === 'games' || view === 'props' || view === 'futures') && board()}
       {view === 'mine' &&
         (state ? <MyBets state={state} games={games} teams={teams} act={act} /> : <p className="text-sm">No bets to show.</p>)}
+      {view === 'book' && state && <Bookmaker state={state} games={games} teams={teams} act={act} />}
       {view === 'leaders' &&
         (state ? <Leaders state={state} games={games} teams={teams} /> : <p className="text-sm">No standings to show.</p>)}
 
@@ -340,7 +344,8 @@ export function Sportsbook({
           </li>
           <li>
             Parlays: {PARLAY.minLegs} or {PARLAY.maxLegs} game lines from different matchups in the same week. No props
-            or futures. ${settings.maxParlayStake} a week on parlays in total.
+            or futures. ${settings.maxParlayStake} a week on parlays in total. A parlay pays less of its multiplied
+            odds than the legs would on their own, and the longer the shot, the less.
           </li>
           <li>If a parlay leg is refunded, the legs left are priced again.</li>
           <li>A bet keeps the price it was placed at and can’t be cancelled.</li>

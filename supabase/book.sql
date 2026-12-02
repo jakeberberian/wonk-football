@@ -126,7 +126,10 @@ language sql stable set search_path = public as $$
   group by t.team;
 $$;
 
--- A game line against the final score: 'open', 'won', 'lost' or 'void'.
+-- A game line against the final score: 'open', 'won', 'lost' or 'void'. An
+-- alternate spread or total is graded like the main one, from its own number.
+-- A team total is one team's score. A margin is how far the winner won by:
+-- under 10, 10 to 25, or 25 or more (a tie pays nobody).
 create or replace function public.book_game_result(p_game text, p_market text, p_pick text, p_line numeric)
 returns text
 language plpgsql stable set search_path = public as $$
@@ -134,15 +137,41 @@ declare
   g games;
   mine numeric;
   other numeric;
+  kind text := p_market;
+  pick text := p_pick;
+  team text := split_part(p_pick, '|', 1);
+  way text := split_part(p_pick, '|', 2);
 begin
   select * into g from games where id = p_game;
   if not found or g.status <> 'final' then return 'open'; end if;
-  if p_market = 'total' then
-    if g.score_a + g.score_b = p_line then return 'void'; end if;
-    return case when (g.score_a + g.score_b > p_line) = (p_pick = 'over') then 'won' else 'lost' end;
+  if kind = 'alt_spread' then
+    kind := 'spread';
+    pick := team;
+  elsif kind = 'alt_total' then
+    kind := 'total';
+    pick := team;
   end if;
-  if p_pick = g.team_a then mine := g.score_a; other := g.score_b;
-  elsif p_pick = g.team_b then mine := g.score_b; other := g.score_a;
+  if kind = 'team_total' then
+    mine := case when team = g.team_a then g.score_a when team = g.team_b then g.score_b end;
+    if mine is null or mine = p_line then return 'void'; end if;
+    return case when (mine > p_line) = (way = 'over') then 'won' else 'lost' end;
+  end if;
+  if kind = 'margin' then
+    if team = g.team_a then mine := g.score_a - g.score_b;
+    elsif team = g.team_b then mine := g.score_b - g.score_a;
+    else return 'void';
+    end if;
+    if mine = 0 then return 'void'; end if;
+    if mine < 0 then return 'lost'; end if;
+    return case when way = (case when mine < 10 then 'under10' when mine < 25 then '10to25' else '25plus' end)
+                then 'won' else 'lost' end;
+  end if;
+  if kind = 'total' then
+    if g.score_a + g.score_b = p_line then return 'void'; end if;
+    return case when (g.score_a + g.score_b > p_line) = (pick = 'over') then 'won' else 'lost' end;
+  end if;
+  if pick = g.team_a then mine := g.score_a; other := g.score_b;
+  elsif pick = g.team_b then mine := g.score_b; other := g.score_a;
   else return 'void';
   end if;
   mine := mine + coalesce(p_line, 0);
@@ -161,6 +190,9 @@ $$;
 -- exposure easy to read, so it is kept next to every American price.
 alter table public.book_bets
   add column if not exists decimal_price numeric(9, 4) generated always as (public.book_decimal(price)) stored;
+
+-- A bet taken at the boosted price of the Bet of the Week. It can't be sold back.
+alter table public.book_bets add column if not exists boosted boolean not null default false;
 
 -- A bet the bettor sold back to the book before the games. What it paid, what it
 -- was worth before the margin, and the margin taken, so any cash out can be audited.
@@ -226,7 +258,7 @@ begin
   if b.voided then return 'void'; end if;
   if b.cashed_out is not null then return 'cashed'; end if;
 
-  if b.market in ('moneyline', 'spread', 'total') then
+  if b.market in ('moneyline', 'spread', 'total', 'team_total', 'alt_spread', 'alt_total', 'margin') then
     return book_game_result(b.game_id, b.market, b.pick, b.line);
   end if;
 
@@ -244,7 +276,8 @@ begin
       ) x);
   end if;
 
-  if b.market in ('top_scorer', 'low_scorer', 'best_score', 'nailbiter', 'two_hundred', 'loses_150', 'week_high') then
+  if b.market in ('top_scorer', 'low_scorer', 'best_score', 'nailbiter', 'two_hundred', 'loses_150', 'week_high',
+                  'week_points', 'lowest_score', 'closest_game', 'upsets') then
     select game_ids into ids from book_boards where id = b.board_id;
     select count(*) filter (where status <> 'final') into pending from games where id = any (ids);
     if pending > 0 then return 'open'; end if;
@@ -254,6 +287,23 @@ begin
     if b.market = 'best_score' then
       if best = b.line then return 'void'; end if;
       return case when (best > b.line) = (b.pick = 'over') then 'won' else 'lost' end;
+    end if;
+    -- Over or under on a number for the whole week: all the points, the lowest score,
+    -- the smallest margin, or how many posted underdogs (a plus spread) won.
+    if b.market in ('week_points', 'lowest_score', 'closest_game', 'upsets') then
+      mine := case b.market
+        when 'week_points' then (select sum(x.score_a + x.score_b) from games x where x.id = any (ids))
+        when 'lowest_score' then worst
+        when 'closest_game' then (select min(abs(x.score_a - x.score_b)) from games x where x.id = any (ids))
+        else (select count(*) from games x, book_boards bd
+              where bd.id = b.board_id and x.id = any (ids)
+                and exists (select 1 from jsonb_array_elements(bd.lines) e
+                            where e ->> 'market' = 'spread' and e ->> 'gameId' = x.id and (e ->> 'line')::numeric > 0
+                              and ((e ->> 'pick' = x.team_a and x.score_a > x.score_b)
+                                or (e ->> 'pick' = x.team_b and x.score_b > x.score_a))))
+        end;
+      if mine = b.line then return 'void'; end if;
+      return case when (mine > b.line) = (b.pick = 'over') then 'won' else 'lost' end;
     end if;
     if b.market in ('nailbiter', 'two_hundred', 'loses_150', 'week_high') then
       if b.market = 'nailbiter' then
@@ -391,7 +441,7 @@ language sql stable set search_path = public as $$
     'id', b.id, 'teamId', b.team_id, 'week', b.week, 'market', b.market, 'gameId', b.game_id,
     'pick', b.pick, 'line', b.line, 'price', b.price, 'stake', b.stake, 'placedAt', b.placed_at,
     'result', result, 'paid', paid, 'returns', public.book_return(b.stake, b.price),
-    'cashedAt', b.cashed_at,
+    'cashedAt', b.cashed_at, 'boosted', b.boosted,
     'legs', (
       select jsonb_agg(e.leg || jsonb_build_object('result', public.book_game_result(
                e.leg ->> 'gameId', e.leg ->> 'market', e.leg ->> 'pick', (e.leg ->> 'line')::numeric))
@@ -436,7 +486,7 @@ begin
   if coalesce(array_length(ids, 1), 0) <> expected then
     return jsonb_build_object('error', format('Week %s needs all %s matchups entered first.', p_week, expected));
   end if;
-  if jsonb_typeof(p_lines) is distinct from 'array' or jsonb_array_length(p_lines) not between 1 and 300 then
+  if jsonb_typeof(p_lines) is distinct from 'array' or jsonb_array_length(p_lines) not between 1 and 600 then
     return jsonb_build_object('error', 'The lines are missing or malformed.');
   end if;
 
@@ -463,6 +513,19 @@ begin
          or (m = 'moneyline' and line is not null) then
         return jsonb_build_object('error', 'A game line is malformed.');
       end if;
+    elsif m in ('team_total', 'alt_spread', 'alt_total', 'margin') then
+      select * into g from games where id = gid and week = p_week;
+      if not found or pick !~ '^[^|]+[|][^|]+$'
+         or (m <> 'margin' and (line is null or abs(line - trunc(line)) <> 0.5))
+         or (m = 'margin' and line is not null)
+         or (m in ('team_total', 'alt_spread', 'margin') and split_part(pick, '|', 1) not in (g.team_a, g.team_b))
+         or (m = 'team_total' and split_part(pick, '|', 2) not in ('over', 'under'))
+         or (m = 'alt_total' and split_part(pick, '|', 1) not in ('over', 'under'))
+         or (m in ('alt_spread', 'alt_total') and split_part(pick, '|', 2) !~ '^-?[0-9]+([.][0-9]+)?$')
+         or (m in ('alt_spread', 'alt_total') and split_part(pick, '|', 2)::numeric is distinct from line)
+         or (m = 'margin' and split_part(pick, '|', 2) not in ('under10', '10to25', '25plus')) then
+        return jsonb_build_object('error', 'A game extra line is malformed.');
+      end if;
     elsif m in ('champion', 'final', 'playoffs', 'top_seed', 'bye', 'points_leader', 'consolation', 'mile',
                 'top_scorer', 'low_scorer') then
       if gid is not null or line is not null or not exists (select 1 from teams where id = pick) then
@@ -474,7 +537,7 @@ begin
          or (select count(*) from teams where id in (split_part(pick, '|', 1), split_part(pick, '|', 2))) <> 2 then
         return jsonb_build_object('error', 'A matchup line is malformed.');
       end if;
-    elsif m = 'best_score' then
+    elsif m in ('best_score', 'week_points', 'lowest_score', 'closest_game', 'upsets') then
       if gid is not null or pick not in ('over', 'under') or line is null or abs(line - trunc(line)) <> 0.5 then
         return jsonb_build_object('error', 'A weekly line is malformed.');
       end if;
@@ -544,7 +607,9 @@ language sql stable set search_path = public, extensions as $$
       and b.game_id is not distinct from l.g and b.pick = l.pk
       and (l.m in ('spread', 'total') or b.line is not distinct from l.ln)
       and (b.week = p_week or b.market not in ('moneyline', 'spread', 'total', 'top_scorer', 'low_scorer',
-                                               'best_score', 'nailbiter', 'two_hundred', 'loses_150', 'week_high'))
+                                               'best_score', 'nailbiter', 'two_hundred', 'loses_150', 'week_high',
+                                               'team_total', 'alt_spread', 'alt_total', 'margin', 'week_points',
+                                               'lowest_score', 'closest_game', 'upsets'))
       and public.book_result(b) = 'open'
     group by l.o
   ),
@@ -623,7 +688,8 @@ declare
   pv numeric := coalesce((p_settings -> 'move' ->> 'pointValue')::numeric, 0.012);
   wait numeric := coalesce((cfg ->> 'minAgeMinutes')::numeric, 5);
   weekly constant text[] := array['moneyline', 'spread', 'total', 'top_scorer', 'low_scorer', 'best_score',
-                                  'nailbiter', 'two_hundred', 'loses_150', 'week_high'];
+                                  'nailbiter', 'two_hundred', 'loses_150', 'week_high', 'team_total', 'alt_spread',
+                                  'alt_total', 'margin', 'week_points', 'lowest_score', 'closest_game', 'upsets'];
   positions jsonb;
   pos jsonb;
   cur jsonb;
@@ -642,6 +708,9 @@ begin
   end if;
   if b.voided or b.cashed_out is not null or book_result(b) <> 'open' then
     return null;
+  end if;
+  if b.boosted then
+    return jsonb_build_object('reason', 'The Bet of the Week can''t be sold back.');
   end if;
   if p_lines is null or b.closes_at <= now() then
     return jsonb_build_object('reason', 'Betting is closed, so there is no price to sell at.');
@@ -663,7 +732,7 @@ begin
     elsif b.week is distinct from p_week then
       return jsonb_build_object('reason', 'That week is over.');
     end if;
-    if mk in ('moneyline', 'spread', 'total') and
+    if mk in ('moneyline', 'spread', 'total', 'team_total', 'alt_spread', 'alt_total', 'margin') and
        book_game_result(pos ->> 'gameId', mk, pos ->> 'pick', (pos ->> 'line')::numeric) <> 'open' then
       return jsonb_build_object('reason', 'A game in this bet is already decided.');
     end if;
@@ -679,7 +748,7 @@ begin
       -- Points the number we hold is better than today's, in the bettor's favour.
       pts := case when mk = 'spread' or pos ->> 'pick' = 'under' then (pos ->> 'line')::numeric - (cur ->> 'line')::numeric
                   else (cur ->> 'line')::numeric - (pos ->> 'line')::numeric end;
-    elsif (pos ->> 'line') is distinct from (cur ->> 'line') then
+    elsif (pos ->> 'line')::numeric is distinct from (cur ->> 'line')::numeric then
       return jsonb_build_object('reason', 'That line has changed.');
     end if;
     ip_then := case when (pos ->> 'price')::numeric < 0 then -(pos ->> 'price')::numeric / (100 - (pos ->> 'price')::numeric)
@@ -706,13 +775,16 @@ $$;
 create or replace function public.book_risk_group(m text, g text, pk text, ln numeric) returns text
 language sql immutable as $$
   select case
-    when m in ('moneyline', 'spread', 'total') then m || ':' || coalesce(g, '')
+    when m in ('moneyline', 'spread', 'total', 'margin') then m || ':' || coalesce(g, '')
+    -- Each alternate number stands alone. Over and under on one team's total share a pool.
+    when m in ('alt_spread', 'alt_total') then m || ':' || coalesce(g, '') || ':' || pk
+    when m = 'team_total' then m || ':' || coalesce(g, '') || ':' || split_part(pk, '|', 1)
     when m in ('playoffs', 'bye', 'final') then m || ':' || pk
     when m = 'season_high' then m || ':' || coalesce(ln::text, '')
     else m end;
 $$;
 
--- The board as it should be bet on right now: today's prices from book_live_lines,
+-- The board as it should be bet on right now, before any boost: today's prices from book_live_lines,
 -- then the risk rules, so a line the book is getting hurt on is shortened, capped
 -- and, when it gets too much, taken down without anyone having to be watching.
 --   room       the most more that can be bet on a line before its worst case passes the
@@ -722,7 +794,7 @@ $$;
 --   suspended  off the board: at the limit; heavy one-way money inside a few minutes
 --              (it comes back by itself); or held by the commissioner
 -- Tunable under league_info 'book' -> 'risk'; enabled false turns it all off.
-create or replace function public.book_priced_lines(p_lines jsonb, p_week int) returns jsonb
+create or replace function public.book_risk_lines(p_lines jsonb, p_week int) returns jsonb
 language plpgsql stable set search_path = public, extensions as $$
 declare
   live jsonb := book_live_lines(p_lines, p_week);
@@ -753,7 +825,9 @@ begin
       from book_bets b
       where not b.voided and b.legs is null and b.cashed_out is null
         and (b.week = p_week or b.market not in ('moneyline', 'spread', 'total', 'top_scorer', 'low_scorer',
-                                                 'best_score', 'nailbiter', 'two_hundred', 'loses_150', 'week_high'))
+                                                 'best_score', 'nailbiter', 'two_hundred', 'loses_150', 'week_high',
+                                                 'team_total', 'alt_spread', 'alt_total', 'margin', 'week_points',
+                                                 'lowest_score', 'closest_game', 'upsets'))
         and book_result(b) = 'open'
     ),
     gh as (
@@ -829,6 +903,39 @@ begin
       order by o), '[]'::jsonb)
     from v);
 end;
+$$;
+
+-- A price made better by a boost: the profit is a share bigger. Even money at the
+-- shortest, rounded to a tidy number.
+create or replace function public.book_boost_price(price int, pct numeric) returns int
+language plpgsql immutable as $$
+declare
+  profit numeric := (public.book_decimal(price) - 1) * (1 + pct / 100);
+  result int;
+begin
+  result := case when profit >= 1 then (round(profit * 100 / 5) * 5)::int else -(round(100 / profit / 5) * 5)::int end;
+  return case when result between -100 and 100 then 100 else least(result, 10000) end;
+end;
+$$;
+
+-- The board as bettors see it: the risk-checked prices, with the Bet of the Week
+-- paying a boosted price. The commissioner picks the line, in league_info 'book' ->
+-- 'boost' {key, week, pct, maxStake}. It is one bet each, never above maxStake.
+create or replace function public.book_priced_lines(p_lines jsonb, p_week int) returns jsonb
+language sql stable set search_path = public, extensions as $$
+  with cfg as (
+    select value -> 'boost' as boost from league_info where key = 'book'
+  )
+  select coalesce(jsonb_agg(
+    case when (cfg.boost ->> 'key') = e ->> 'key' and (cfg.boost ->> 'week')::int = p_week
+      then e || jsonb_build_object(
+        'price', public.book_boost_price((e ->> 'price')::int, (cfg.boost ->> 'pct')::numeric),
+        'regular', (e ->> 'price')::int,
+        'boost', (cfg.boost ->> 'pct')::numeric,
+        'boostMax', least(100, coalesce((cfg.boost ->> 'maxStake')::numeric, 100)))
+      else e end order by o), '[]'::jsonb)
+  from jsonb_array_elements(public.book_risk_lines(p_lines, p_week)) with ordinality t (e, o)
+  cross join cfg;
 $$;
 
 -- Every change to a price or number, so there is a record of how they moved.
@@ -987,6 +1094,7 @@ declare
   my_seed int;
   stake numeric;
   cap int;
+  perbet int;
   already int;
   available numeric;
   leg jsonb;
@@ -1248,7 +1356,8 @@ begin
            select 1 from jsonb_array_elements(payload -> 'futures') e
            where jsonb_typeof(e) <> 'string'
               or split_part(e #>> '{}', ':', 1) in ('moneyline', 'spread', 'total', 'top_scorer', 'low_scorer',
-                   'best_score', 'nailbiter', 'two_hundred', 'loses_150', 'week_high', 'parlay', '')) then
+                   'best_score', 'nailbiter', 'two_hundred', 'loses_150', 'week_high', 'parlay', 'team_total', 'alt_spread',
+                   'alt_total', 'margin', 'week_points', 'lowest_score', 'closest_game', 'upsets', '')) then
         return jsonb_build_object('error', 'Only season-long lines can be listed.');
       end if;
     end if;
@@ -1258,6 +1367,37 @@ begin
         || jsonb_strip_nulls(jsonb_build_object('enabled', payload -> 'enabled', 'futures', payload -> 'futures')), true)
       where key = 'book';
     return jsonb_build_object('ok', true, 'cashout', (select value -> 'cashout' from league_info where key = 'book'));
+  end if;
+
+  -- The commissioner picks the Bet of the Week, or takes it away. One line from this
+  -- week's board (not a season-long one), a boost of 5% to 50% on the profit, and
+  -- everyone gets one bet on it of up to $100.
+  if action = 'boostset' then
+    if me is distinct from commissioner then
+      return jsonb_build_object('error', 'Only the commissioner can pick the Bet of the Week.');
+    end if;
+    if coalesce(payload ->> 'key', '') = '' then
+      update league_info set value = value - 'boost' where key = 'book';
+      return jsonb_build_object('ok', true);
+    end if;
+    select * into board from book_boards order by id desc limit 1;
+    if board.id is null or board.stamp <> book_stamp()
+       or not exists (select 1 from jsonb_array_elements(board.lines) e where e ->> 'key' = payload ->> 'key') then
+      return jsonb_build_object('error', 'That line isn''t on this week''s board.');
+    end if;
+    if split_part(payload ->> 'key', ':', 1) <> all (array['moneyline', 'spread', 'total', 'team_total', 'alt_spread',
+         'alt_total', 'margin', 'top_scorer', 'low_scorer', 'best_score', 'nailbiter', 'two_hundred', 'loses_150',
+         'week_high', 'week_points', 'lowest_score', 'closest_game', 'upsets']) then
+      return jsonb_build_object('error', 'Pick a game or weekly line, not a season-long one.');
+    end if;
+    if (payload ->> 'pct') is null or (payload ->> 'pct')::numeric not between 5 and 50 then
+      return jsonb_build_object('error', 'A boost is from 5% to 50%.');
+    end if;
+    update league_info
+      set value = jsonb_set(value, '{boost}', jsonb_build_object(
+        'key', payload ->> 'key', 'week', board.week, 'pct', (payload ->> 'pct')::numeric, 'maxStake', 100), true)
+      where key = 'book';
+    return jsonb_build_object('ok', true, 'boost', (select value -> 'boost' from league_info where key = 'book'));
   end if;
 
   -- The commissioner takes a line down, or keeps it up past the automatic rules.
@@ -1310,6 +1450,9 @@ begin
       gid := offer ->> 'gameId';
       if (offer -> 'suspended') is not null then
         return jsonb_build_object('error', 'A leg of that parlay is down right now: ' || coalesce(offer ->> 'why', 'try another.'), 'suspended', true);
+      end if;
+      if (offer -> 'boost') is not null then
+        return jsonb_build_object('error', 'The Bet of the Week can''t go in a parlay.');
       end if;
       if m not in ('moneyline', 'spread', 'total') then
         return jsonb_build_object('error', 'Parlays can only use game lines.');
@@ -1400,7 +1543,12 @@ begin
       from games x where x.id = any (board.game_ids) and me in (x.team_a, x.team_b);
     if gid is not null then
       select * into g from games where id = gid;
-      if me in (g.team_a, g.team_b) and ((m in ('moneyline', 'spread') and chosen <> me) or (m = 'total' and chosen = 'under')) then
+      if me in (g.team_a, g.team_b) and (
+           (m in ('moneyline', 'spread') and chosen <> me) or (m = 'total' and chosen = 'under')
+        or (m in ('alt_spread', 'margin') and split_part(chosen, '|', 1) <> me)
+        or (m = 'alt_total' and split_part(chosen, '|', 1) = 'under')
+        or (m = 'team_total' and ((split_part(chosen, '|', 1) = me and split_part(chosen, '|', 2) = 'under')
+                               or (split_part(chosen, '|', 1) <> me and split_part(chosen, '|', 2) = 'over')))) then
         return jsonb_build_object('error', 'You can''t bet against your own team.');
       end if;
     else
@@ -1417,16 +1565,28 @@ begin
 
     stake := (payload ->> 'stake')::numeric;
     cap := (settings ->> case when m in ('moneyline', 'spread', 'total', 'champion') then 'maxStake' else 'maxPropStake' end)::int;
-    if stake is null or stake <> trunc(stake) or stake < 1 or stake > cap then
-      return jsonb_build_object('error', format('Bet a whole amount from $1 to $%s.', cap));
+    -- The Bet of the Week is one bet each, up to its own limit.
+    perbet := cap;
+    if (offer -> 'boost') is not null then
+      perbet := least(cap, (offer ->> 'boostMax')::int);
+      if exists (select 1 from book_bets b
+                 where b.team_id = me and not b.voided and b.boosted and b.week = board.week) then
+        return jsonb_build_object('error', 'You''ve already used the Bet of the Week.');
+      end if;
+    end if;
+    if stake is null or stake <> trunc(stake) or stake < 1 or stake > perbet then
+      return jsonb_build_object('error', format('Bet a whole amount from $1 to $%s.', perbet));
     end if;
     -- The cap covers everything on one game or pick, so it can't be split up.
     select coalesce(sum(b.stake), 0) into already from book_bets b
     where b.team_id = me and not b.voided and case
+      -- A game's extras have a limit of their own, apart from its spread, total and moneyline.
       when gid is not null then b.game_id = gid
+        and (b.market in ('moneyline', 'spread', 'total')) = (m in ('moneyline', 'spread', 'total'))
       when m in ('top_scorer', 'low_scorer') then b.market = m and b.week = board.week and b.pick = chosen
       -- Both sides of a yes/no or over/under question share one limit.
-      when m in ('best_score', 'nailbiter', 'two_hundred', 'loses_150', 'week_high')
+      when m in ('best_score', 'nailbiter', 'two_hundred', 'loses_150', 'week_high', 'week_points', 'lowest_score',
+                 'closest_game', 'upsets')
         then b.market = m and b.week = board.week
       when m = 'season_high' then b.market = m and b.line = (offer ->> 'line')::numeric
       when m in ('cut_on_points', 'eight_wins_out', 'top_seed_title', 'low_seed_title', 'no_bye_final')
@@ -1446,8 +1606,9 @@ begin
       return jsonb_build_object('error', 'You don''t have enough Wonk Bucks for that.');
     end if;
 
-    insert into book_bets (team_id, board_id, week, market, game_id, pick, line, price, stake, closes_at)
-    values (me, board.id, board.week, m, gid, chosen, (offer ->> 'line')::numeric, (offer ->> 'price')::int, stake::int, cutoff);
+    insert into book_bets (team_id, board_id, week, market, game_id, pick, line, price, stake, closes_at, boosted)
+    values (me, board.id, board.week, m, gid, chosen, (offer ->> 'line')::numeric, (offer ->> 'price')::int, stake::int, cutoff,
+            (offer -> 'boost') is not null);
     return jsonb_build_object('ok', true);
   end if;
 
@@ -1462,6 +1623,7 @@ revoke execute on function
   public.book_game_result(text, text, text, numeric), public.book_decimal(int), public.book_parlay_price(int[]),
   public.book_settle_price(public.book_bets), public.book_live_lines(jsonb, int),
   public.book_cashout_offer(public.book_bets, jsonb, jsonb, int), public.book_priced_lines(jsonb, int),
+  public.book_risk_lines(jsonb, int), public.book_boost_price(int, numeric),
   public.book_risk_group(text, text, text, numeric),
   public.book_log_odds(bigint, text), public.book_log_board(), public.book_log_bet()
 from public, anon, authenticated;
@@ -1476,6 +1638,7 @@ grant execute on function
   public.book_game_result(text, text, text, numeric), public.book_decimal(int), public.book_parlay_price(int[]),
   public.book_settle_price(public.book_bets), public.book_live_lines(jsonb, int),
   public.book_cashout_offer(public.book_bets, jsonb, jsonb, int), public.book_priced_lines(jsonb, int),
+  public.book_risk_lines(jsonb, int), public.book_boost_price(int, numeric),
   public.book_risk_group(text, text, text, numeric),
   public.book_log_odds(bigint, text), public.book_log_board(), public.book_log_bet()
 to service_role;

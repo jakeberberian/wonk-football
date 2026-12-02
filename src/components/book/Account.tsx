@@ -4,6 +4,7 @@ import { useCallback, useEffect, useState } from 'react';
 import type { Reply } from '../../hooks/useBook';
 import {
   describeBet,
+  GAME_EXTRA_MARKETS,
   GAME_MARKETS,
   WEEK_MARKETS,
   groupExposure,
@@ -476,7 +477,7 @@ export function Liabilities({
                   )),
                 )}
               </ul>
-              {![...GAME_MARKETS, ...WEEK_MARKETS].includes(g.market as never) && (
+              {![...GAME_MARKETS, ...GAME_EXTRA_MARKETS, ...WEEK_MARKETS].includes(g.market as never) && (
                 <div className="mt-1 flex flex-wrap gap-1.5">
                   {g.picks.map((p) => {
                     const key = lineKey(p.market, p.gameId, p.pick);

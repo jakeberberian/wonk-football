@@ -1,7 +1,7 @@
 'use client';
 
 import { useState } from 'react';
-import { alreadyStaked, describeBet, stakeCap, winReturn, type BoardLine, type BookState } from '../../lib/book';
+import { alreadyStaked, describeBet, perBetCap, stakeCap, usedBoost, winReturn, type BoardLine, type BookState } from '../../lib/book';
 import { formatLine, formatPrice } from '../../lib/odds';
 import type { Game, TeamInfo } from '../../lib/types';
 import type { TeamLookup } from '../ui';
@@ -50,9 +50,16 @@ export function BetSlip({
   const me = state.me;
   const { title, detail } = describeBet(line, week, games, (id) => teams[id].name);
   const cap = stakeCap(line.market, state.settings);
+  const perBet = perBetCap(line, state.settings);
+  const boosted = line.boost !== undefined;
+  const used = boosted && me ? usedBoost(me.bets, week) : false;
   const room = me ? Math.max(0, cap - alreadyStaked(me.bets, line, week)) : cap;
   // The book can also run out of room on a line, whatever the bettor's own limit is.
-  const most = me ? Math.floor(Math.min(room, me.available, line.room ?? Infinity)) : Math.min(cap, line.room ?? cap);
+  const most = used
+    ? 0
+    : me
+      ? Math.floor(Math.min(room, perBet, me.available, line.room ?? Infinity))
+      : Math.min(perBet, line.room ?? perBet);
   const stake = Number(text);
   const valid = Number.isInteger(stake) && stake >= 1 && stake <= most;
 
@@ -107,8 +114,10 @@ export function BetSlip({
             <SignIn teams={teamList} claimed={state.claimed} act={act} />
           </div>
         ) : most < 1 ? (
-          <p className="mt-3 text-sm font-semibold text-bad">
-            {room < 1
+          <p className="mt-3 text-sm font-semibold text-bad" data-slip-full>
+            {used
+              ? 'You’ve already used your Bet of the Week.'
+              : room < 1
               ? `You’re at the $${cap} limit on this one.`
               : me && me.available < 1
                 ? 'You’re out of Wonk Bucks to bet right now.'
@@ -154,7 +163,8 @@ export function BetSlip({
               </div>
             </div>
             <p className="text-xs text-muted">
-              ${cap} limit here. You can put up to ${most} more on it{line.room !== undefined && line.room <= most ? ', the most the book will take on this line right now' : ''}.
+              {boosted ? `Bet of the Week: one bet each, up to $${perBet}. No parlays or sell-back. ` : `$${cap} limit here. `}
+              You can put up to ${most}{boosted ? '' : ' more'} on it{line.room !== undefined && line.room <= most ? ', the most the book will take on this line right now' : ''}.
             </p>
             {text !== '' && !valid && <p className="text-sm font-semibold text-bad">Enter $1 to ${most}.</p>}
             {valid && (

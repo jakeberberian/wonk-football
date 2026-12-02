@@ -4,6 +4,7 @@
  * the commissioner already has. The database enforces the real limits.
  */
 import {
+  GAME_EXTRA_MARKETS,
   GAME_MARKETS,
   lineKey,
   SPECIAL_MARKETS,
@@ -59,6 +60,10 @@ export function poolKey(market: Market, gameId: string | null, pick: string, lin
   if (market === 'moneyline' || market === 'spread' || market === 'total') return `${market}:${gameId ?? ''}`;
   if (market === 'playoffs' || market === 'bye' || market === 'final') return `${market}:${pick}`;
   if (market === 'season_high') return `${market}:${line ?? ''}`;
+  // Each alternate number is its own pool. Over and under on one team's total are one pool, and a game's margins are one.
+  if (market === 'alt_spread' || market === 'alt_total') return `${market}:${gameId ?? ''}:${pick}`;
+  if (market === 'team_total') return `${market}:${gameId ?? ''}:${pick.split('|')[0]}`;
+  if (market === 'margin') return `${market}:${gameId ?? ''}`;
   return market;
 }
 
@@ -76,7 +81,9 @@ export const CLASS_TITLES: Record<BetClass, string> = {
 
 export function betClass(market: Market | 'parlay'): BetClass {
   if (market === 'parlay') return 'parlays';
-  if ((GAME_MARKETS as readonly string[]).includes(market)) return 'games';
+  if ((GAME_MARKETS as readonly string[]).includes(market) || (GAME_EXTRA_MARKETS as readonly string[]).includes(market)) {
+    return 'games';
+  }
   if ((WEEK_MARKETS as readonly string[]).includes(market) || (SPECIAL_MARKETS as readonly string[]).includes(market)) {
     return 'props';
   }

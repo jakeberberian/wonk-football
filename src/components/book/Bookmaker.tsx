@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   describeBet,
+  GAME_EXTRA_MARKETS,
   lineKey,
   MARKET_TITLES,
   sharpness,
@@ -426,7 +427,7 @@ const boardLinesOf = (pool: Pool, board: readonly BoardLine[]): BoardLine[] =>
 
 function poolTitle(pool: Pool, games: readonly Game[], name: (id: string) => string): { title: string; detail: string } {
   const m = pool.market;
-  if (m === 'moneyline' || m === 'spread' || m === 'total') {
+  if (m === 'moneyline' || m === 'spread' || m === 'total' || (GAME_EXTRA_MARKETS as readonly string[]).includes(m)) {
     const game = games.find((g) => g.id === pool.gameId);
     return {
       title: `${MARKET_TITLES[m]}: ${game ? `${name(game.teamAId)} vs ${name(game.teamBId)}` : (pool.gameId ?? '')}`,

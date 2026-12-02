@@ -2,13 +2,22 @@
 
 import { Fragment, useState } from 'react';
 import {
+  describeBet,
+  perBetCap,
+  usedBoost,
+  type Bet,
+  type BookSettings,
   FUTURE_MARKETS,
+  GAME_EXTRA_MARKETS,
+  MARGIN_BANDS,
+  MARGIN_WORDS,
   MARKET_TITLES,
   SPECIAL_MARKETS,
   type BoardLine,
   type Market,
 } from '../../lib/book';
 import { formatRecord } from '../../lib/format';
+import { formatLine } from '../../lib/odds';
 import type { TeamRecord } from '../../lib/simulator';
 import type { Game } from '../../lib/types';
 import { Heading, Section, Versus, type TeamLookup } from '../ui';
@@ -17,6 +26,46 @@ import { PriceButton, type Counter } from './parts';
 const find = (lines: readonly BoardLine[], market: Market, pick: string, gameId: string | null = null) =>
   lines.find((l) => l.market === market && l.pick === pick && l.gameId === gameId);
 
+/** The commissioner's pick for the week: one line at a boosted price, one bet each. */
+export function BetOfTheWeek({
+  lines,
+  week,
+  games,
+  teams,
+  counter,
+  settings,
+  bets,
+}: {
+  lines: readonly BoardLine[];
+  week: number;
+  games: readonly Game[];
+  teams: TeamLookup;
+  counter: Counter;
+  settings: BookSettings;
+  bets: readonly Bet[] | undefined;
+}) {
+  const line = lines.find((l) => l.boost !== undefined);
+  if (!line) return null;
+  const { title, detail } = describeBet(line, week, games, (id) => teams[id].name);
+  const used = bets ? usedBoost(bets, week) : false;
+  return (
+    <div data-botw className="rounded-xl border border-accent/60 bg-card p-3">
+      <p className="text-sm font-extrabold text-accent">Bet of the week</p>
+      <div className="mt-2 grid grid-cols-[minmax(0,1fr)_5.5rem] items-center gap-3">
+        <div className="min-w-0">
+          <p className="font-bold leading-tight">{title}</p>
+          <p className="text-xs text-muted">{detail}</p>
+        </div>
+        <PriceButton line={line} counter={counter} describe="Bet of the week" />
+      </div>
+      <p className="mt-2 text-xs text-muted">
+        Wins {line.boost}% more than the regular price. One bet each, up to ${perBetCap(line, settings)}.
+        {used ? ' You’ve used yours.' : ''}
+      </p>
+    </div>
+  );
+}
+
 export function GameLinesBoard({
   lines,
   games,
@@ -24,6 +73,7 @@ export function GameLinesBoard({
   records,
   myTeamId,
   counter,
+  showExtras = true,
 }: {
   lines: readonly BoardLine[];
   games: readonly Game[];
@@ -31,6 +81,8 @@ export function GameLinesBoard({
   records: Record<string, TeamRecord>;
   myTeamId: string | null;
   counter: Counter;
+  /** Off while a parlay is being built: extra bets can't be parlayed. */
+  showExtras?: boolean;
 }) {
   const offered = games
     .filter((g) => lines.some((l) => l.gameId === g.id))
@@ -76,8 +128,155 @@ export function GameLinesBoard({
               </Fragment>
             );
           })}
+          {showExtras && <MoreBets game={game} lines={lines} teams={teams} counter={counter} />}
         </div>
       ))}
+    </div>
+  );
+}
+
+/** Team totals, alternate lines and winning margins for one game, tucked away until asked for. */
+function MoreBets({
+  game,
+  lines,
+  teams,
+  counter,
+}: {
+  game: Game;
+  lines: readonly BoardLine[];
+  teams: TeamLookup;
+  counter: Counter;
+}) {
+  const [open, setOpen] = useState(false);
+  const mine = lines.filter((l) => l.gameId === game.id && (GAME_EXTRA_MARKETS as readonly string[]).includes(l.market));
+  if (!mine.length) return null;
+  const at = (market: Market, pick: string) => mine.find((l) => l.market === market && l.pick === pick);
+  const [a, b] = [game.teamAId, game.teamBId];
+  const nameA = teams[a].name;
+  const nameB = teams[b].name;
+  const heading = 'mb-1 text-sm font-bold';
+  const head = 'grid items-end gap-1.5 pb-1 text-center text-xs text-muted';
+
+  // Alternate spreads are listed by team A's number, with B's side of the same bet beside it.
+  const spreadRows = mine
+    .filter((l) => l.market === 'alt_spread' && l.pick.startsWith(`${a}|`))
+    .map((l) => l.line ?? 0);
+  const spreads = [...new Set([...spreadRows, ...mine.filter((l) => l.market === 'alt_spread').map((l) => (l.pick.startsWith(`${b}|`) ? -(l.line ?? 0) : 0))])]
+    .filter((n) => n !== 0)
+    .sort((x, y) => x - y);
+  const totals = [...new Set(mine.filter((l) => l.market === 'alt_total').map((l) => l.line ?? 0))].sort((x, y) => x - y);
+  const cols2 = 'grid-cols-2';
+
+  return (
+    <div className="mt-2 border-t border-line pt-1" data-more={game.id}>
+      <button
+        type="button"
+        aria-expanded={open}
+        onClick={() => setOpen(!open)}
+        className="flex min-h-10 w-full items-center justify-between text-sm font-semibold text-accent"
+      >
+        <span>More bets</span>
+        <span aria-hidden className="text-lg leading-none">{open ? '−' : '+'}</span>
+      </button>
+      {open && (
+        <div className="space-y-4 pb-1 pt-1">
+          <section data-more-totals>
+            <h3 className={heading}>Team totals</h3>
+            {[a, b].map((id) => (
+              <div key={id} className="grid grid-cols-[minmax(0,1fr)_5.5rem_5.5rem] items-center gap-1.5 py-0.5">
+                <span className="line-clamp-2 text-sm leading-tight">{teams[id].name}</span>
+                {(['over', 'under'] as const).map((way) => {
+                  const line = at('team_total', `${id}|${way}`);
+                  return (
+                    <PriceButton
+                      key={way}
+                      line={line}
+                      counter={counter}
+                      label={line ? `${way === 'over' ? 'O' : 'U'} ${line.line}` : undefined}
+                      describe={`${teams[id].name} ${way} ${line?.line ?? ''} points`}
+                    />
+                  );
+                })}
+              </div>
+            ))}
+          </section>
+
+          {spreads.length > 0 && (
+            <section data-more-spreads>
+              <h3 className={heading}>Alternate spread</h3>
+              <div className={`${head} ${cols2}`}>
+                <span className="truncate">{nameA}</span>
+                <span className="truncate">{nameB}</span>
+              </div>
+              {spreads.map((n) => (
+                <div key={n} className={`grid ${cols2} gap-1.5 py-0.5`}>
+                  {[
+                    { id: a, number: n },
+                    { id: b, number: -n },
+                  ].map(({ id, number }) => {
+                    const line = at('alt_spread', `${id}|${number}`);
+                    return (
+                      <PriceButton
+                        key={id}
+                        line={line}
+                        counter={counter}
+                        label={formatLine(number)}
+                        describe={`${teams[id].name} ${formatLine(number)} alternate spread`}
+                      />
+                    );
+                  })}
+                </div>
+              ))}
+            </section>
+          )}
+
+          {totals.length > 0 && (
+            <section data-more-totals-alt>
+              <h3 className={heading}>Alternate total</h3>
+              <div className={`${head} ${cols2}`}>
+                <span>Over</span>
+                <span>Under</span>
+              </div>
+              {totals.map((n) => (
+                <div key={n} className={`grid ${cols2} gap-1.5 py-0.5`}>
+                  {(['over', 'under'] as const).map((way) => (
+                    <PriceButton
+                      key={way}
+                      line={at('alt_total', `${way}|${n}`)}
+                      counter={counter}
+                      label={`${way === 'over' ? 'O' : 'U'} ${n}`}
+                      describe={`${way} ${n} alternate total`}
+                    />
+                  ))}
+                </div>
+              ))}
+            </section>
+          )}
+
+          <section data-more-margin>
+            <h3 className={heading}>Winning margin</h3>
+            <div className="grid grid-cols-[minmax(0,1fr)_4.25rem_4.25rem_4.25rem] items-end gap-1.5 pb-1 text-center text-xs text-muted">
+              <span className="text-left">Wins by</span>
+              {MARGIN_BANDS.map((band) => (
+                <span key={band}>{MARGIN_WORDS[band].replace(' or more', '+').replace(' to ', '–')}</span>
+              ))}
+            </div>
+            {[a, b].map((id) => (
+              <div key={id} className="grid grid-cols-[minmax(0,1fr)_4.25rem_4.25rem_4.25rem] items-center gap-1.5 py-0.5">
+                <span className="line-clamp-2 text-sm leading-tight">{teams[id].name}</span>
+                {MARGIN_BANDS.map((band) => (
+                  <PriceButton
+                    key={band}
+                    line={at('margin', `${id}|${band}`)}
+                    counter={counter}
+                    describe={`${teams[id].name} wins by ${MARGIN_WORDS[band]}`}
+                  />
+                ))}
+              </div>
+            ))}
+          </section>
+        </div>
+      )}
     </div>
   );
 }
@@ -136,6 +335,16 @@ function TeamList({
 
 const ANSWERS: Record<string, string> = { yes: 'Yes', no: 'No', over: 'Over', under: 'Under' };
 
+/** A line on a question that has one: the over/under number. */
+const hasNumber = (market: Market) => market === 'best_score' || (WEEK_NUMBERS as readonly string[]).includes(market);
+const WEEK_NUMBERS = ['week_points', 'lowest_score', 'closest_game', 'upsets'] as const;
+const HINTS: Partial<Record<Market, string>> = {
+  week_points: 'All 12 scores added together.',
+  lowest_score: 'The lowest single score of the week.',
+  closest_game: 'The smallest gap between two teams in any game.',
+  upsets: 'An underdog is the team with the plus spread.',
+};
+
 /** Yes/no or over/under questions. A side that isn't sold is simply left out. */
 function Questions({
   lines,
@@ -162,13 +371,14 @@ function Questions({
               {record !== null && (
                 <span className="block text-xs font-normal text-muted">Has to beat {record.toFixed(2)}</span>
               )}
+              {HINTS[market] && <span className="block text-xs font-normal text-muted">{HINTS[market]}</span>}
             </h3>
             <div className="grid grid-cols-2 gap-2">
               {sides.map((line) => (
                 <PriceButton
                   key={line.key}
                   line={line}
-                  label={`${ANSWERS[line.pick]}${market === 'best_score' ? ` ${line.line}` : ''}`}
+                  label={`${ANSWERS[line.pick]}${hasNumber(market) ? ` ${line.line?.toLocaleString('en-US')}` : ''}`}
                   counter={counter}
                   describe={title}
                 />
@@ -181,7 +391,17 @@ function Questions({
   );
 }
 
-const WEEK_QUESTIONS = ['best_score', 'nailbiter', 'loses_150', 'two_hundred', 'week_high'] as const;
+const WEEK_QUESTIONS = [
+  'best_score',
+  'week_points',
+  'lowest_score',
+  'closest_game',
+  'upsets',
+  'nailbiter',
+  'loses_150',
+  'two_hundred',
+  'week_high',
+] as const;
 
 export function PropsBoard({
   lines,

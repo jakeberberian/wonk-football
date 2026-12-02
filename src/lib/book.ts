@@ -20,7 +20,7 @@ import {
   scorerImplied,
 } from './odds';
 import { REGULAR_SEASON_WEEKS } from './rules';
-import { DEFAULT_SEED, Rng, type GameModel, type SimulationResult } from './simulator';
+import { DEFAULT_SEED, normalCdf, Rng, type GameModel, type SimulationResult } from './simulator';
 import type { Game } from './types';
 
 /** A game within this many points counts as a nail-biter. Also in book.sql. */
@@ -31,6 +31,8 @@ export const WEEK_DRAWS = 40_000;
 export const MATCHUPS_OFFERED = 10;
 
 export const GAME_MARKETS = ['moneyline', 'spread', 'total'] as const;
+/** More bets on a single game. Never part of a parlay. */
+export const GAME_EXTRA_MARKETS = ['team_total', 'alt_spread', 'alt_total', 'margin'] as const;
 export const WEEK_MARKETS = [
   'top_scorer',
   'low_scorer',
@@ -39,6 +41,10 @@ export const WEEK_MARKETS = [
   'two_hundred',
   'loses_150',
   'week_high',
+  'week_points',
+  'lowest_score',
+  'closest_game',
+  'upsets',
 ] as const;
 /** "Pick a team" futures, plus the exact title matchup. */
 export const FUTURE_MARKETS = [
@@ -63,6 +69,7 @@ export const SPECIAL_MARKETS = [
 ] as const;
 export type Market =
   | (typeof GAME_MARKETS)[number]
+  | (typeof GAME_EXTRA_MARKETS)[number]
   | (typeof WEEK_MARKETS)[number]
   | (typeof FUTURE_MARKETS)[number]
   | (typeof SPECIAL_MARKETS)[number];
@@ -97,6 +104,26 @@ export const MARKET_TITLES: Record<Market, string> = {
   bye: 'First-round bye',
   consolation: 'Consolation winner',
   mile: 'Beer / hot dog mile',
+  team_total: 'Team total',
+  alt_spread: 'Alternate spread',
+  alt_total: 'Alternate total',
+  margin: 'Winning margin',
+  week_points: 'Total points, every team combined',
+  lowest_score: 'Lowest score of the week',
+  closest_game: 'Closest game of the week (points apart)',
+  upsets: 'Underdogs that win',
+};
+
+/** How far each alternate line sits from the main one, and the winning-margin cut points. Also in book.sql. */
+export const ALT_SPREAD_STEPS = [-6, -3, 3, 6] as const;
+export const ALT_TOTAL_STEPS = [-10, -5, 5, 10] as const;
+export const MARGIN_BREAKS = [10, 25] as const;
+export type MarginBand = 'under10' | '10to25' | '25plus';
+export const MARGIN_BANDS: readonly MarginBand[] = ['under10', '10to25', '25plus'];
+export const MARGIN_WORDS: Record<MarginBand, string> = {
+  under10: 'under 10',
+  '10to25': '10 to 25',
+  '25plus': '25 or more',
 };
 
 export interface BoardLine {
@@ -118,6 +145,12 @@ export interface BoardLine {
   why?: string;
   /** The most that can still be bet on this line. Only present when it is under the usual limit. */
   room?: number;
+  /** The Bet of the Week: this line pays the boosted price, by this many percent on the profit. */
+  boost?: number;
+  /** The most one bet can be on a boosted line. */
+  boostMax?: number;
+  /** What the line would pay without the boost. */
+  regular?: number;
 }
 
 export type BetResult = 'open' | 'won' | 'lost' | 'void' | 'cashed';
@@ -162,6 +195,8 @@ export interface Bet {
   /** Only on open bets: the offer to sell it back right now. */
   cashout?: CashoutOffer | null;
   cashedAt?: string | null;
+  /** Taken at the Bet of the Week price. */
+  boosted?: boolean;
 }
 
 export interface LeaderRow {
@@ -190,6 +225,8 @@ export interface BookSettings {
     /** Line keys kept up past the automatic rules. */
     release?: string[];
   };
+  /** The commissioner's Bet of the Week, for one week's board. */
+  boost?: { key: string; week: number; pct: number; maxStake: number };
   cashout?: {
     enabled?: boolean;
     /** Season-long line keys the commissioner is buying back. */
@@ -436,6 +473,19 @@ export interface WeekOutlook {
   bigScore: number;
   bigLoss: number;
   newHigh: number;
+  /** Every team's points added up, the lowest single score, the smallest margin, and how many underdogs win. */
+  points: { line: number; over: number };
+  lowest: { line: number; over: number };
+  closest: { line: number; over: number };
+  upsets: { line: number; over: number };
+}
+
+/** The half point nearest the middle of a sorted sample, and the share of it that lands above. */
+function medianLine(sorted: Float64Array): { line: number; over: number } {
+  const line = halfPoint(sorted[sorted.length >> 1]);
+  let above = 0;
+  for (const value of sorted) if (value > line) above++;
+  return { line, over: above / sorted.length };
 }
 
 /** One week on its own: every score is an independent normal draw. */
@@ -454,6 +504,10 @@ export function simulateWeek(
   const top = new Float64Array(sides.length);
   const low = new Float64Array(sides.length);
   const best = new Float64Array(draws);
+  const sum = new Float64Array(draws);
+  const floor = new Float64Array(draws);
+  const gap = new Float64Array(draws);
+  const upset = new Float64Array(draws);
   const score = new Float64Array(sides.length);
   let close = 0;
   let bigScore = 0;
@@ -470,18 +524,47 @@ export function simulateWeek(
     top[hi]++;
     low[lo]++;
     best[d] = score[hi];
+    floor[d] = score[lo];
+    let total = 0;
+    for (let i = 0; i < sides.length; i++) total += score[i];
+    sum[d] = total;
     if (score[hi] >= BIG_SCORE) bigScore++;
     if (score[hi] > record) newHigh++;
     let tight = false;
     let hardLuck = false;
+    let closest = Infinity;
+    let upsets = 0;
     for (let i = 0; i < sides.length; i += 2) {
-      if (Math.abs(score[i] - score[i + 1]) < NAILBITER_MARGIN) tight = true;
+      const apart = Math.abs(score[i] - score[i + 1]);
+      if (apart < NAILBITER_MARGIN) tight = true;
       if (Math.min(score[i], score[i + 1]) >= BIG_LOSS) hardLuck = true;
+      closest = Math.min(closest, apart);
+      // The underdog is the side the model expects to score less.
+      const dog = sides[i].expectedFinal < sides[i + 1].expectedFinal ? i : i + 1;
+      if (score[dog] > score[dog === i ? i + 1 : i]) upsets++;
     }
+    gap[d] = closest;
+    upset[d] = upsets;
     if (tight) close++;
     if (hardLuck) bigLoss++;
   }
   best.sort();
+  sum.sort();
+  floor.sort();
+  gap.sort();
+  upset.sort();
+  // The underdog count is whole, so pick the half point that splits the draws closest to even.
+  let upsetLine = 0.5;
+  let upsetOver = 1;
+  for (let k = 0.5; k < games.length; k++) {
+    let above = 0;
+    for (const value of upset) if (value > k) above++;
+    const over = above / draws;
+    if (Math.abs(over - 0.5) < Math.abs(upsetOver - 0.5)) {
+      upsetLine = k;
+      upsetOver = over;
+    }
+  }
   const bestLine = halfPoint(best[draws >> 1]);
   let above = 0;
   for (const value of best) if (value > bestLine) above++;
@@ -495,6 +578,10 @@ export function simulateWeek(
     bigScore: bigScore / draws,
     bigLoss: bigLoss / draws,
     newHigh: newHigh / draws,
+    points: medianLine(sum),
+    lowest: medianLine(floor),
+    closest: medianLine(gap),
+    upsets: { line: upsetLine, over: upsetOver },
   };
 }
 
@@ -544,6 +631,71 @@ function yesOnly(market: Market, p: number, line: number | null = null): BoardLi
   return p > 0 && implied <= MAX_PROP_IMPLIED ? [makeLine(market, null, 'yes', implied, line)] : [];
 }
 
+/** One side of an extra bet on a game, priced like a game line. Left off if too short or too long a price. */
+function extraLine(
+  market: Market,
+  gameId: string,
+  pick: string,
+  p: number,
+  line: number | null,
+): BoardLine[] {
+  if (!(p > 0 && p < 1)) return [];
+  const implied = gameImplied(p);
+  if (implied > MAX_PROP_IMPLIED || pricesLongerThan(implied, LONGEST_PRICE)) return [];
+  return [makeLine(market, gameId, pick, implied, line)];
+}
+
+/** Team totals, alternate spreads and totals, and winning margins for one game. */
+function gameExtras(g: Game, model: GameModel): BoardLine[] {
+  const odds = gameLines(model);
+  const sd = Math.hypot(model.a.sigmaRem, model.b.sigmaRem) || 1e-9;
+  const margin = odds.expected.a - odds.expected.b;
+  const total = odds.expected.a + odds.expected.b;
+  const out: BoardLine[] = [];
+
+  // How many points each team scores.
+  for (const [id, team] of [
+    [g.teamAId, model.a],
+    [g.teamBId, model.b],
+  ] as const) {
+    const line = halfPoint(team.expectedFinal);
+    const over = normalCdf((team.expectedFinal - line) / (team.sigmaRem || 1e-9));
+    out.push(...extraLine('team_total', g.id, `${id}|over`, over, line));
+    out.push(...extraLine('team_total', g.id, `${id}|under`, 1 - over, line));
+  }
+
+  // The main spread, moved a few points each way. Both sides of every number.
+  for (const step of ALT_SPREAD_STEPS) {
+    const numberA = odds.spread.a + step;
+    const cover = normalCdf((margin + numberA) / sd);
+    out.push(...extraLine('alt_spread', g.id, `${g.teamAId}|${numberA}`, cover, numberA));
+    out.push(...extraLine('alt_spread', g.id, `${g.teamBId}|${-numberA}`, 1 - cover, -numberA));
+  }
+
+  for (const step of ALT_TOTAL_STEPS) {
+    const line = odds.total.line + step;
+    const over = normalCdf((total - line) / sd);
+    out.push(...extraLine('alt_total', g.id, `over|${line}`, over, line));
+    out.push(...extraLine('alt_total', g.id, `under|${line}`, 1 - over, line));
+  }
+
+  // How big a win it is: under 10, 10 to 25, 25 or more. A tie pays nobody.
+  const [near, far] = MARGIN_BREAKS;
+  for (const [id, lead] of [
+    [g.teamAId, margin],
+    [g.teamBId, -margin],
+  ] as const) {
+    const upTo = (x: number) => normalCdf((x - lead) / sd);
+    const bands: Record<MarginBand, number> = {
+      under10: upTo(near) - upTo(0),
+      '10to25': upTo(far) - upTo(near),
+      '25plus': 1 - upTo(far),
+    };
+    for (const band of MARGIN_BANDS) out.push(...extraLine('margin', g.id, `${id}|${band}`, bands[band], null));
+  }
+  return out;
+}
+
 /**
  * Every price for one week. `allGames` is the whole season, and `sim` must be
  * the run with no picks. A market that can't be priced safely is left off.
@@ -572,6 +724,7 @@ export function buildBoard(
     }
     lines.push(makeLine('total', g.id, 'over', gameImplied(0.5), odds.total.line));
     lines.push(makeLine('total', g.id, 'under', gameImplied(0.5), odds.total.line));
+    lines.push(...gameExtras(g, models[g.id]));
   }
 
   // One-week props need the whole week still to play.
@@ -586,6 +739,10 @@ export function buildBoard(
     }
     lines.push(...twoWay('best_score', ['over', 'under'], outlook.bestOver, outlook.bestLine));
     lines.push(...twoWay('nailbiter', ['yes', 'no'], outlook.nailbiter, null));
+    lines.push(...twoWay('week_points', ['over', 'under'], outlook.points.over, outlook.points.line));
+    lines.push(...twoWay('lowest_score', ['over', 'under'], outlook.lowest.over, outlook.lowest.line));
+    lines.push(...twoWay('closest_game', ['over', 'under'], outlook.closest.over, outlook.closest.line));
+    lines.push(...twoWay('upsets', ['over', 'under'], outlook.upsets.over, outlook.upsets.line));
     // So far, the average of the model and how often it has really happened.
     const bigLoss = (outlook.bigLoss + (past.bigLossWeeks + 1) / (past.weeks + 2)) / 2;
     lines.push(...twoWay('loses_150', ['yes', 'no'], bigLoss, null));
@@ -644,11 +801,22 @@ export function buildBoard(
   return lines;
 }
 
+const isGameLine = (market: Market | 'parlay'): boolean =>
+  market === 'moneyline' || market === 'spread' || market === 'total';
+
 export const isCore = (market: Market): boolean =>
   market === 'moneyline' || market === 'spread' || market === 'total' || market === 'champion';
 
 export const stakeCap = (market: Market, settings: BookSettings): number =>
   isCore(market) ? settings.maxStake : settings.maxPropStake;
+
+/** The most one bet can be on this line: the Bet of the Week has its own limit. */
+export const perBetCap = (line: BoardLine, settings: BookSettings): number =>
+  line.boostMax !== undefined ? Math.min(stakeCap(line.market, settings), line.boostMax) : stakeCap(line.market, settings);
+
+/** True when this person has already used the week's boosted bet. */
+export const usedBoost = (bets: readonly Bet[], week: number): boolean =>
+  bets.some((b) => b.boosted === true && b.week === week && b.result !== 'void');
 
 /** How much of the limit is already used by earlier bets. Mirrors book.sql. */
 export function alreadyStaked(bets: readonly Bet[], line: BoardLine, week: number): number {
@@ -657,7 +825,8 @@ export function alreadyStaked(bets: readonly Bet[], line: BoardLine, week: numbe
     .filter((b) => {
       // A voided bet gives the money and the room back.
       if (b.result === 'void') return false;
-      if (line.gameId) return b.gameId === line.gameId;
+      // The limit on a game's extra bets is separate from its spread, total and moneyline.
+      if (line.gameId) return b.gameId === line.gameId && isGameLine(b.market) === isGameLine(line.market);
       if (b.market !== line.market) return false;
       if (line.market === 'top_scorer' || line.market === 'low_scorer') return b.week === week && b.pick === line.pick;
       if (weekly) return b.week === week;
@@ -705,7 +874,18 @@ export function blockedReason(
   const mine = games.find((g) => g.week === week && (g.teamAId === me || g.teamBId === me));
   if (line.gameId) {
     if (line.gameId !== mine?.id) return null;
-    const againstMe = line.market === 'total' ? line.pick === 'under' : line.pick !== me;
+    const team = line.pick.split('|')[0];
+    const side = line.market === 'alt_total' ? team : line.pick.split('|')[1];
+    const againstMe =
+      line.market === 'total'
+        ? line.pick === 'under'
+        : line.market === 'alt_total'
+          ? team === 'under'
+          : line.market === 'team_total'
+            ? team === me
+              ? side === 'under'
+              : side === 'over'
+            : team !== me;
     return againstMe ? OWN : null;
   }
   if ((line.market === 'mile' || line.market === 'low_scorer') && line.pick === me) return OWN;
@@ -755,7 +935,35 @@ export function describeBet(
     case 'total':
       return { title: `${side} ${bet.line} total points`, detail: `Week ${week} · ${matchup}` };
     case 'best_score':
+    case 'week_points':
+    case 'lowest_score':
+    case 'closest_game':
+    case 'upsets':
       return { title: `${side} ${bet.line}`, detail: `Week ${week} · ${title}` };
+    case 'team_total': {
+      const [team, way] = bet.pick.split('|');
+      return {
+        title: `${name(team)} ${way === 'over' ? 'over' : 'under'} ${bet.line} points`,
+        detail: `Week ${week} · ${matchup} · ${title}`,
+      };
+    }
+    case 'alt_spread':
+      return {
+        title: `${name(bet.pick.split('|')[0])} ${formatLine(bet.line ?? 0)}`,
+        detail: `Week ${week} · ${matchup} · ${title}`,
+      };
+    case 'alt_total':
+      return {
+        title: `${bet.pick.startsWith('over') ? 'Over' : 'Under'} ${bet.line} total points`,
+        detail: `Week ${week} · ${matchup} · ${title}`,
+      };
+    case 'margin': {
+      const [team, band] = bet.pick.split('|');
+      return {
+        title: `${name(team)} wins by ${MARGIN_WORDS[band as MarginBand] ?? band}`,
+        detail: `Week ${week} · ${matchup}`,
+      };
+    }
     case 'nailbiter':
     case 'two_hundred':
     case 'loses_150':
@@ -801,7 +1009,8 @@ export function boardChanges(
   games: readonly Game[],
   name: (teamId: string) => string,
 ): BoardChanges {
-  const before = new Map(posted.map((l) => [l.key, l]));
+  // A boost is the commissioner's pick, not a price move, so compare from the regular price.
+  const before = new Map(posted.map((l) => [l.key, l.regular !== undefined ? { ...l, price: l.regular } : l]));
   const after = new Set(next.map((l) => l.key));
   const sections = new Map<string, string[]>();
   let count = 0;
@@ -850,8 +1059,20 @@ export function boardChanges(
   }
 
   const fresh: string[] = [];
+  // A game's extra bets (team totals, alternate lines, margins) are many; report them as counts.
+  const isExtra = (l: BoardLine) => (GAME_EXTRA_MARKETS as readonly string[]).includes(l.market);
+  const extraNew = new Map<Market, number>();
+  const extraGone = new Map<Market, number>();
+  const extraMoved = new Map<string, number>();
   for (const l of next) {
     const b = before.get(l.key);
+    if (isExtra(l)) {
+      if (!b) extraNew.set(l.market, (extraNew.get(l.market) ?? 0) + 1);
+      else if (b.price !== l.price || b.line !== l.line) {
+        extraMoved.set(l.gameId ?? '', (extraMoved.get(l.gameId ?? '') ?? 0) + 1);
+      }
+      continue;
+    }
     if (!b) {
       fresh.push(`${label(l)} at ${formatPrice(l.price)}`);
     } else if (!NUMBER_MARKETS.includes(l.market) && (b.price !== l.price || b.line !== l.line)) {
@@ -860,8 +1081,22 @@ export function boardChanges(
       add(sectionOf(l), `${label(l)}: ${was} → ${now}`);
     }
   }
-  const dropped = posted.filter((l) => !after.has(l.key)).map((l) => `${label(l)} (was ${formatPrice(l.price)})`);
+  for (const [gameId, n] of extraMoved) {
+    const g = games.find((x) => x.id === gameId);
+    add(g ? sectionOf({ gameId } as BoardLine) : 'Game', `More bets: ${n} ${n === 1 ? 'price' : 'prices'} changed`);
+    count += n - 1;
+  }
+  const dropped: string[] = [];
+  for (const l of posted) {
+    if (after.has(l.key)) continue;
+    if (isExtra(l)) extraGone.set(l.market, (extraGone.get(l.market) ?? 0) + 1);
+    else dropped.push(`${label(l)} (was ${formatPrice(l.price)})`);
+  }
+  const plural = (n: number) => `${n} ${n === 1 ? 'line' : 'lines'}`;
+  for (const [m, n] of extraNew) fresh.push(`${MARKET_TITLES[m]}: ${plural(n)}`);
+  for (const [m, n] of extraGone) dropped.push(`${MARKET_TITLES[m]}: ${plural(n)}`);
   count += fresh.length + dropped.length;
+  for (const n of [...extraNew.values(), ...extraGone.values()]) count += n - 1;
 
   const out: string[] = [];
   // Games in schedule order, then weekly props, then season-long.

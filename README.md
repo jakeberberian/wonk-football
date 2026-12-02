@@ -152,10 +152,29 @@ that has gone short. Everything is kept on the bet (`cashed_out`, `cashout_value
 `cashout_margin`) and in the odds log. Tune it under `league_info` key `book`,
 field `cashout`: `enabled`, `margin`, `minAgeMinutes`, `futures`.
 
+More bets on each game (a "More bets" row on every game card): team totals, alternate
+spreads (3 and 6 points either side of the line), alternate totals (5 and 10 points
+either side), and winning margin (under 10, 10 to 25, 25 or more; a tie is a
+refund). Weekly: all points scored, the lowest score, the closest game, and how many
+underdogs win (an underdog is a team with a plus spread on the posted board). They
+are priced from the same simulation as the main lines, so they need no extra
+modelling. They have their own $100-per-game limit apart from the spread, total and
+moneyline, share risk pools as in `book_risk_group`, can be sold back, and can't go in
+parlays. The same own-team rule applies. A board can now hold up to 600 lines.
+
+Bet of the Week: the commissioner picks one game or weekly line in Bet Manager, Lines,
+with a boost of 5% to 50% on the profit (`league_info` key `book`, field `boost`:
+`key`, `week`, `pct`, `maxStake`; set with the `boostset` action, empty key to clear).
+It shows as a card above the Games and Props boards. Everyone gets one bet on it per
+week, up to $100 (`book_bets.boosted`); a cancelled bet frees it. It can't go in a
+parlay or be sold back. The boosted price is applied in `book_priced_lines`, on top of
+the risk rules (`book_risk_lines`), and the regular price is kept as `regular` so a
+boost never reads as a price move. It stops applying once the week changes.
+
 Commissioner only: the Bet Manager tab, all in one place, with four sections.
 Overview (what the open bets could cost and how the book is doing, with charts),
 Lines (post or re-post the week's lines with a plain-text list of what would move,
-plus the risk-rule and sell-back switches), Bets (By line: worst case, who has the
+plus the Bet of the Week and the risk-rule and sell-back switches), Bets (By line: worst case, who has the
 money, take down and buy back; Every bet: cards in team names with person and status
 filters and a CSV download; Line moves: every price move) and People (sign-ins and
 PIN resets). The database has the same rows as `book_bet_fact` and `book_leg_fact`. Prices are kept as American and decimal.

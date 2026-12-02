@@ -9,7 +9,7 @@ import type { Game, TeamInfo } from '../lib/types';
 import { needsLines, SignIn, Wallet, type Act } from './book/Account';
 import { BetManager } from './book/BetManager';
 import { BetSlip } from './book/BetSlip';
-import { FuturesBoard, GameLinesBoard, PropsBoard } from './book/Markets';
+import { BetOfTheWeek, FuturesBoard, GameLinesBoard, PropsBoard } from './book/Markets';
 import { easternTime, type Counter } from './book/parts';
 import { ParlaySlip } from './book/ParlaySlip';
 import { Leaders, MyBets } from './book/Records';
@@ -112,6 +112,14 @@ export function Sportsbook({
       onToast(reason);
       return;
     }
+    if (line.boost !== undefined) {
+      onToast('The Bet of the Week can’t go in a parlay.');
+      return;
+    }
+    if (line.market !== 'moneyline' && line.market !== 'spread' && line.market !== 'total') {
+      onToast('Parlays use the spread, total and moneyline only.');
+      return;
+    }
     // One leg per matchup, so a second tap in the same game swaps it.
     const others = kept.filter((leg) => posted?.lines.find((l) => l.key === leg.key)?.gameId !== line.gameId);
     if (others.length >= PARLAY.maxLegs) {
@@ -167,8 +175,22 @@ export function Sportsbook({
         </p>
       );
     }
+    const featured =
+      !building && view !== 'futures' ? (
+        <BetOfTheWeek
+          lines={lines}
+          week={week}
+          games={weekGames}
+          teams={teams}
+          counter={counter}
+          settings={settings}
+          bets={state?.me?.bets}
+        />
+      ) : null;
     if (view === 'games') {
       return (
+        <>
+          {featured}
         <GameLinesBoard
           lines={lines}
           games={weekGames}
@@ -176,11 +198,18 @@ export function Sportsbook({
           records={records}
           myTeamId={me ?? myTeamId}
           counter={counter}
+          showExtras={!building}
         />
+        </>
       );
     }
     if (view === 'props') {
-      return <PropsBoard lines={lines} week={week} teams={teams} counter={counter} cap={settings.maxPropStake} />;
+      return (
+        <>
+          {featured}
+          <PropsBoard lines={lines} week={week} teams={teams} counter={counter} cap={settings.maxPropStake} />
+        </>
+      );
     }
     return (
       <FuturesBoard

@@ -100,7 +100,7 @@ Rules the database enforces:
   creates the PIN. Five wrong tries lock the name for an hour.
 - $250 per game or champion pick, $100 on each other pick.
 - Parlays: 2 or 3 game lines from different matchups, $100 a week in total.
-- No betting against your own team (the other side or the under in your game, yourself to have the week's lowest score, finish last or lose the mile). Every other bet is open, including futures on this week's opponent.
+- In your own game you can only bet your team to win (no spread, margin, total or team total, because your lineup moves them). Elsewhere, no betting against your own team (yourself to have the week's lowest score, finish last or lose the mile). Every other bet is open, including futures on this week's opponent.
 - Others see a week's bets after it closes. The commissioner sees them as they come in.
 
 Guests can look at the lines, build slips and parlays, and see the Leaders tab,

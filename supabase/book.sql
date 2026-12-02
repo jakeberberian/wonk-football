@@ -1462,8 +1462,8 @@ begin
       end if;
       used := used || gid;
       select * into g from games where id = gid;
-      if me in (g.team_a, g.team_b) and ((m in ('moneyline', 'spread') and chosen <> me) or (m = 'total' and chosen = 'under')) then
-        return jsonb_build_object('error', 'You can''t bet against your own team.');
+      if me in (g.team_a, g.team_b) and not (m = 'moneyline' and chosen = me) then
+        return jsonb_build_object('error', 'In your own game you can only bet your team to win.');
       end if;
       prices := prices || (offer ->> 'price')::int;
       taken := taken || jsonb_build_array(jsonb_build_object(
@@ -1538,18 +1538,14 @@ begin
       return jsonb_build_object('error', coalesce(offer ->> 'why', 'This line is down right now.'), 'suspended', true);
     end if;
 
-    -- No betting against yourself.
+    -- No betting against yourself, and in your own game only your moneyline: your lineup
+    -- moves the spread, the margin and the total.
     select case when x.team_a = me then x.team_b else x.team_a end into opponent
       from games x where x.id = any (board.game_ids) and me in (x.team_a, x.team_b);
     if gid is not null then
       select * into g from games where id = gid;
-      if me in (g.team_a, g.team_b) and (
-           (m in ('moneyline', 'spread') and chosen <> me) or (m = 'total' and chosen = 'under')
-        or (m in ('alt_spread', 'margin') and split_part(chosen, '|', 1) <> me)
-        or (m = 'alt_total' and split_part(chosen, '|', 1) = 'under')
-        or (m = 'team_total' and ((split_part(chosen, '|', 1) = me and split_part(chosen, '|', 2) = 'under')
-                               or (split_part(chosen, '|', 1) <> me and split_part(chosen, '|', 2) = 'over')))) then
-        return jsonb_build_object('error', 'You can''t bet against your own team.');
+      if me in (g.team_a, g.team_b) and not (m = 'moneyline' and chosen = me) then
+        return jsonb_build_object('error', 'In your own game you can only bet your team to win.');
       end if;
     else
       if m in ('mile', 'low_scorer') and chosen = me then

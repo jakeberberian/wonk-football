@@ -863,6 +863,7 @@ export function currentSeed(games: readonly Game[], teamId: string): number {
 }
 
 const OWN = 'You can’t bet against your own team.';
+const OWN_GAME = 'In your own game you can only bet your team to win.';
 
 /** Why this person can't take this line, or null. Mirrors book.sql. */
 export function blockedReason(
@@ -874,19 +875,8 @@ export function blockedReason(
   const mine = games.find((g) => g.week === week && (g.teamAId === me || g.teamBId === me));
   if (line.gameId) {
     if (line.gameId !== mine?.id) return null;
-    const team = line.pick.split('|')[0];
-    const side = line.market === 'alt_total' ? team : line.pick.split('|')[1];
-    const againstMe =
-      line.market === 'total'
-        ? line.pick === 'under'
-        : line.market === 'alt_total'
-          ? team === 'under'
-          : line.market === 'team_total'
-            ? team === me
-              ? side === 'under'
-              : side === 'over'
-            : team !== me;
-    return againstMe ? OWN : null;
+    // Your lineup moves the spread, the margin and the total, so only your moneyline is open.
+    return line.market === 'moneyline' && line.pick === me ? null : OWN_GAME;
   }
   if ((line.market === 'mile' || line.market === 'low_scorer') && line.pick === me) return OWN;
   const seed = currentSeed(games, me);

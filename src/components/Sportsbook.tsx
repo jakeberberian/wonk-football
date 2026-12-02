@@ -6,16 +6,16 @@ import { blockedReason, boardChanges, buildBoard, type BoardLine } from '../lib/
 import { PARLAY } from '../lib/odds';
 import type { GameModel, SimulationResult, TeamRecord } from '../lib/simulator';
 import type { Game, TeamInfo } from '../lib/types';
-import { AdminButton, CommissionerTools, needsLines, SignIn, Wallet, type Act } from './book/Account';
+import { needsLines, SignIn, Wallet, type Act } from './book/Account';
+import { BetManager } from './book/BetManager';
 import { BetSlip } from './book/BetSlip';
-import { Bookmaker } from './book/Bookmaker';
 import { FuturesBoard, GameLinesBoard, PropsBoard } from './book/Markets';
 import { easternTime, type Counter } from './book/parts';
 import { ParlaySlip } from './book/ParlaySlip';
 import { Leaders, MyBets } from './book/Records';
 import { Heading, Section, Segmented, type TeamLookup } from './ui';
 
-type View = 'games' | 'props' | 'futures' | 'mine' | 'leaders' | 'book';
+type View = 'games' | 'props' | 'futures' | 'mine' | 'leaders' | 'manager';
 
 /** Used only for the read-only preview when betting isn't set up. */
 const PREVIEW_SETTINGS = { commissioner: '', bankroll: 1000, maxStake: 250, maxPropStake: 100, maxParlayStake: 100 };
@@ -57,7 +57,6 @@ export function Sportsbook({
   const [chosenView, setView] = useState<View>('games');
   const [slip, setSlip] = useState<{ key: string; boardId: number; price: number; line: number | null } | null>(null);
   const [signingIn, setSigningIn] = useState(false);
-  const [adminOpen, setAdminOpen] = useState(false);
   const [parlaying, setParlaying] = useState(false);
   const [legs, setLegs] = useState<Array<{ key: string; price: number; line: number | null }>>([]);
 
@@ -88,7 +87,7 @@ export function Sportsbook({
   const looking = guest && state !== null && !state.me;
   // A guest has no bets to show.
   const banker = state?.me?.commissioner === true;
-  const view: View = (looking && chosenView === 'mine') || (chosenView === 'book' && !banker) ? 'games' : chosenView;
+  const view: View = (looking && chosenView === 'mine') || (chosenView === 'manager' && !banker) ? 'games' : chosenView;
   const weekGames = useMemo(() => games.filter((g) => g.week === week), [games, week]);
 
   const blocked = (line: BoardLine) => (me && week !== null ? blockedReason(line, me, week, games) : null);
@@ -238,11 +237,6 @@ export function Sportsbook({
         <Heading
           title="Wonk Sportsbook"
           hint="Play money only. Your picks on other pages don’t move these prices."
-          action={
-            state?.me?.commissioner ? (
-              <AdminButton open={adminOpen} alert={needsLines(state)} onToggle={() => setAdminOpen(!adminOpen)} />
-            ) : undefined
-          }
         />
         {state && (
           <Wallet
@@ -262,10 +256,6 @@ export function Sportsbook({
           />
         )}
       </Section>
-
-      {state?.me?.commissioner && adminOpen && (
-        <CommissionerTools state={state} teams={teams} games={games} act={act} onPost={post} canPrice={localBoard !== null} changes={changes} />
-      )}
 
       {status === 'error' && (
         <p role="alert" className="rounded-xl bg-bad-soft px-3 py-2 text-sm text-bad">
@@ -306,7 +296,9 @@ export function Sportsbook({
           { value: 'futures', label: 'Futures' },
           ...(looking ? [] : [{ value: 'mine' as const, label: 'My Bets' }]),
           { value: 'leaders', label: 'Leaders' },
-          ...(banker ? [{ value: 'book' as const, label: 'Book' }] : []),
+          ...(banker
+            ? [{ value: 'manager' as const, label: state && needsLines(state) ? 'Bet Manager •' : 'Bet Manager' }]
+            : []),
         ]}
       />
 
@@ -335,7 +327,17 @@ export function Sportsbook({
       {(view === 'games' || view === 'props' || view === 'futures') && board()}
       {view === 'mine' &&
         (state ? <MyBets state={state} games={games} teams={teams} act={act} /> : <p className="text-sm">No bets to show.</p>)}
-      {view === 'book' && state && <Bookmaker state={state} games={games} teams={teams} act={act} />}
+      {view === 'manager' && state && (
+        <BetManager
+          state={state}
+          games={games}
+          teams={teams}
+          act={act}
+          onPost={post}
+          canPrice={localBoard !== null}
+          changes={changes}
+        />
+      )}
       {view === 'leaders' &&
         (state ? <Leaders state={state} games={games} teams={teams} /> : <p className="text-sm">No standings to show.</p>)}
 

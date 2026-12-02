@@ -28,7 +28,7 @@ import { bucks, easternTime } from './parts';
 export type Act = (action: string, payload?: Record<string, unknown>) => Promise<Reply>;
 
 const FIELD = 'min-h-11 w-full rounded-lg border border-faint/50 bg-page px-3 text-base text-ink';
-const PRIMARY = 'min-h-11 w-full rounded-lg bg-accent px-4 text-sm font-extrabold text-page disabled:opacity-40';
+export const PRIMARY = 'min-h-11 w-full rounded-lg bg-accent px-4 text-sm font-extrabold text-page disabled:opacity-40';
 
 function PinField({ label, value, onChange }: { label: string; value: string; onChange: (v: string) => void }) {
   return (
@@ -328,24 +328,6 @@ export function needsLines(state: BookState): boolean {
   return week !== null && beforeCutoff && !current;
 }
 
-/** The three-line button in the corner of the Sportsbook. Only the commissioner gets it. */
-export function AdminButton({ open, alert, onToggle }: { open: boolean; alert: boolean; onToggle: () => void }) {
-  return (
-    <button
-      type="button"
-      aria-expanded={open}
-      aria-label={alert ? 'Commissioner menu: new lines needed' : 'Commissioner menu'}
-      onClick={onToggle}
-      className="relative flex size-11 shrink-0 items-center justify-center rounded-full bg-raised"
-    >
-      <svg viewBox="0 0 24 24" className="size-5" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
-        {open ? <path d="M6 6l12 12M18 6L6 18" /> : <path d="M4 7h16M4 12h16M4 17h16" />}
-      </svg>
-      {alert && !open && <span aria-hidden className="absolute right-1 top-1 size-3 rounded-full bg-bad" />}
-    </button>
-  );
-}
-
 /** How long ago, in plain words. */
 function ago(iso: string | null, now: number): string {
   if (!iso) return 'Never';
@@ -359,7 +341,7 @@ function ago(iso: string | null, now: number): string {
 }
 
 /** What the book owes if the open bets hit, by line. Totals only, never who bet. */
-function Liabilities({
+export function Liabilities({
   teams,
   games,
   act,
@@ -570,7 +552,7 @@ function Liabilities({
 }
 
 /** Every price and number the board has shown, newest first. */
-function OddsHistory({ teams, games, act }: { teams: TeamLookup; games: readonly Game[]; act: Act }) {
+export function OddsHistory({ teams, games, act }: { teams: TeamLookup; games: readonly Game[]; act: Act }) {
   const [log, setLog] = useState<OddsLogRow[] | null>(null);
   const [error, setError] = useState('');
   const [all, setAll] = useState(false);
@@ -630,7 +612,7 @@ function OddsHistory({ teams, games, act }: { teams: TeamLookup; games: readonly
 }
 
 /** Every bet as one row, with a download for a spreadsheet. */
-function BetFact({ act }: { act: Act }) {
+export function BetFact({ act }: { act: Act }) {
   const [rows, setRows] = useState<BetFactRow[] | null>(null);
   const [error, setError] = useState('');
   const [all, setAll] = useState(false);
@@ -728,7 +710,7 @@ function BetFact({ act }: { act: Act }) {
 }
 
 /** Who has made a PIN, who has been here lately, and a way to free a name. */
-function People({ teams, act, me }: { teams: TeamLookup; act: Act; me: string }) {
+export function People({ teams, act, me }: { teams: TeamLookup; act: Act; me: string }) {
   const [people, setPeople] = useState<AdminPerson[] | null>(null);
   const [error, setError] = useState('');
   const [confirming, setConfirming] = useState('');
@@ -828,7 +810,7 @@ function People({ teams, act, me }: { teams: TeamLookup; act: Act; me: string })
 
 /** The commissioner's menu: put up new prices, see who has been here, free a name. */
 /** The lines a re-post would change, as plain text to read or copy into an announcement. */
-function WhatMoved({ changes }: { changes: BoardChanges }) {
+export function WhatMoved({ changes }: { changes: BoardChanges }) {
   const [copied, setCopied] = useState(false);
   const copy = async () => {
     try {
@@ -868,121 +850,6 @@ function WhatMoved({ changes }: { changes: BoardChanges }) {
           </p>
         </>
       )}
-    </div>
-  );
-}
-
-export function CommissionerTools({
-  state,
-  teams,
-  games,
-  onPost,
-  canPrice,
-  changes,
-  act,
-}: {
-  state: BookState;
-  teams: TeamLookup;
-  games: readonly Game[];
-  onPost: () => Promise<Reply>;
-  canPrice: boolean;
-  /** What a re-post would move, or null when nothing is up to compare with. */
-  changes: BoardChanges | null;
-  act: Act;
-}) {
-  const [message, setMessage] = useState<{ text: string; bad: boolean } | null>(null);
-  const [busy, setBusy] = useState(false);
-  const week = state.nextWeek;
-  const beforeCutoff = state.nextClosesAt !== null && new Date(state.now) < new Date(state.nextClosesAt);
-  const current = state.board !== null && !state.board.stale && state.board.week === week;
-
-  const post = async () => {
-    setBusy(true);
-    const reply = await onPost();
-    setBusy(false);
-    setMessage(reply.error ? { text: reply.error, bad: true } : { text: `Week ${week} lines are up.`, bad: false });
-  };
-
-  return (
-    <div className="space-y-3 rounded-xl border border-line p-3" data-admin>
-      <h3 className="text-sm font-bold">Commissioner menu</h3>
-      {week !== null && beforeCutoff ? (
-        <>
-          {current && changes && <WhatMoved changes={changes} />}
-          <button type="button" onClick={post} disabled={busy || !canPrice} className={PRIMARY}>
-            {busy
-              ? 'Posting…'
-              : !canPrice
-                ? 'Working out prices…'
-                : current
-                  ? `Re-post Week ${week} at today’s prices`
-                  : `Post Week ${week} lines`}
-          </button>
-          <p className="text-sm text-muted">
-            Enter all of the last week’s final scores first, and wait a minute for the site to pick them up. Bets
-            already placed keep their price.
-          </p>
-        </>
-      ) : (
-        <p className="text-sm text-muted">
-          {week === null
-            ? 'No games are waiting. Enter the next matchups to open another week.'
-            : `Week ${week} has closed. Post again once its final scores are in.`}
-        </p>
-      )}
-      {message && (
-        <p role="status" className={`text-sm font-semibold ${message.bad ? 'text-bad' : 'text-in'}`}>
-          {message.text}
-        </p>
-      )}
-      <div className="border-t border-line pt-3">
-        <h3 className="mb-1 text-sm font-bold">Liabilities</h3>
-        <div className="mb-2 flex flex-wrap items-center gap-2 text-sm">
-          <button
-            type="button"
-            aria-pressed={state.settings.cashout?.enabled !== false}
-            data-cashout-switch
-            onClick={() => void act('cashoutset', { enabled: state.settings.cashout?.enabled === false })}
-            className="min-h-10 rounded-full border border-line px-4 text-sm font-bold"
-          >
-            Cash out: {state.settings.cashout?.enabled === false ? 'off' : 'on'}
-          </button>
-          <button
-            type="button"
-            aria-pressed={state.settings.risk?.enabled !== false}
-            data-risk-switch
-            onClick={() => void act('riskset', { enabled: state.settings.risk?.enabled === false })}
-            className="min-h-10 rounded-full border border-line px-4 text-sm font-bold"
-          >
-            Risk rules: {state.settings.risk?.enabled === false ? 'off' : 'on'}
-          </button>
-          <span className="text-xs text-muted">
-            Risk rules shorten, cap and take down lines on their own when too much money piles up on one side.
-            Bettors can sell weekly bets back for 20% off. Turn on “buying back” under a season-long line to get out from
-            under it.
-          </span>
-        </div>
-        <Liabilities
-          teams={teams}
-          games={games}
-          act={act}
-          board={state.board?.lines ?? []}
-          bought={state.settings.cashout?.futures ?? []}
-          held={state.settings.risk?.hold ?? []}
-        />
-      </div>
-      <div className="border-t border-line pt-3">
-        <h3 className="mb-1 text-sm font-bold">All bets</h3>
-        <BetFact act={act} />
-      </div>
-      <div className="border-t border-line pt-3">
-        <h3 className="mb-1 text-sm font-bold">Odds history</h3>
-        <OddsHistory teams={teams} games={games} act={act} />
-      </div>
-      <div className="border-t border-line pt-3">
-        <h3 className="mb-1 text-sm font-bold">People</h3>
-        <People teams={teams} act={act} me={state.me?.teamId ?? ''} />
-      </div>
     </div>
   );
 }

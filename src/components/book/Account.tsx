@@ -12,6 +12,7 @@ import {
   betFactCsv,
   type AdminPerson,
   type BetFactRow,
+  type BoardChanges,
   type BoardLine,
   type BookState,
   type ExposureParlays,
@@ -826,12 +827,58 @@ function People({ teams, act, me }: { teams: TeamLookup; act: Act; me: string })
 }
 
 /** The commissioner's menu: put up new prices, see who has been here, free a name. */
+/** The lines a re-post would change, as plain text to read or copy into an announcement. */
+function WhatMoved({ changes }: { changes: BoardChanges }) {
+  const [copied, setCopied] = useState(false);
+  const copy = async () => {
+    try {
+      await navigator.clipboard.writeText(changes.text);
+      setCopied(true);
+      window.setTimeout(() => setCopied(false), 2000);
+    } catch {
+      setCopied(false);
+    }
+  };
+  return (
+    <div className="space-y-2" data-what-moved>
+      <div className="flex items-center justify-between gap-2">
+        <h4 className="text-sm font-bold">
+          What’s moved {changes.count > 0 && <span className="font-normal text-muted">· {changes.count} lines</span>}
+        </h4>
+        {changes.count > 0 && (
+          <button type="button" onClick={copy} className="min-h-10 rounded-full border border-line px-4 text-sm font-bold">
+            {copied ? 'Copied' : 'Copy'}
+          </button>
+        )}
+      </div>
+      {changes.count === 0 ? (
+        <p className="text-sm text-muted">Nothing would move. Today’s prices match what bettors see now.</p>
+      ) : (
+        <>
+          <pre
+            tabIndex={0}
+            className="max-h-72 overflow-auto whitespace-pre-wrap rounded-xl bg-card p-3 text-sm leading-relaxed"
+            data-what-moved-text
+          >
+            {changes.text}
+          </pre>
+          <p className="text-xs text-muted">
+            Compared with the lines up now. Re-posting also resets any price the betting has moved. Bets already placed
+            keep their price.
+          </p>
+        </>
+      )}
+    </div>
+  );
+}
+
 export function CommissionerTools({
   state,
   teams,
   games,
   onPost,
   canPrice,
+  changes,
   act,
 }: {
   state: BookState;
@@ -839,6 +886,8 @@ export function CommissionerTools({
   games: readonly Game[];
   onPost: () => Promise<Reply>;
   canPrice: boolean;
+  /** What a re-post would move, or null when nothing is up to compare with. */
+  changes: BoardChanges | null;
   act: Act;
 }) {
   const [message, setMessage] = useState<{ text: string; bad: boolean } | null>(null);
@@ -859,6 +908,7 @@ export function CommissionerTools({
       <h3 className="text-sm font-bold">Commissioner menu</h3>
       {week !== null && beforeCutoff ? (
         <>
+          {current && changes && <WhatMoved changes={changes} />}
           <button type="button" onClick={post} disabled={busy || !canPrice} className={PRIMARY}>
             {busy
               ? 'Posting…'

@@ -5,6 +5,7 @@
  */
 import {
   americanOdds,
+  formatPrice,
   LONGEST_FUTURE_PRICE,
   LONGEST_PRICE,
   pricesLongerThan,
@@ -777,4 +778,101 @@ export function describeBet(
     default:
       return { title: name(bet.pick), detail: title };
   }
+}
+
+/** What a re-post would change, in plain words for the commissioner. */
+export interface BoardChanges {
+  /** How many lines move, drop or arrive. */
+  count: number;
+  /** Ready to read or paste. Empty when nothing changes. */
+  text: string;
+}
+
+const NUMBER_MARKETS: readonly Market[] = ['spread', 'total', 'best_score'];
+
+/**
+ * Compares the lines bettors see now with the lines this page would post.
+ * A price that betting has moved counts as what bettors see today.
+ */
+export function boardChanges(
+  posted: readonly BoardLine[],
+  next: readonly BoardLine[],
+  week: number,
+  games: readonly Game[],
+  name: (teamId: string) => string,
+): BoardChanges {
+  const before = new Map(posted.map((l) => [l.key, l]));
+  const after = new Set(next.map((l) => l.key));
+  const sections = new Map<string, string[]>();
+  let count = 0;
+  const add = (section: string, text: string) => {
+    sections.set(section, [...(sections.get(section) ?? []), text]);
+    count += 1;
+  };
+  const num = (value: number | null) => (value === null ? '' : formatLine(value));
+  const side = (l: BoardLine) => (l.pick === 'over' ? 'Over' : l.pick === 'under' ? 'Under' : name(l.pick));
+  const describe = (l: BoardLine) => describeBet(l, week, games, name);
+  const sectionOf = (l: BoardLine) => {
+    if (l.gameId) {
+      const g = games.find((x) => x.id === l.gameId);
+      return g ? `Week ${g.week} · ${name(g.teamAId)} vs ${name(g.teamBId)}` : 'Game';
+    }
+    return (WEEK_MARKETS as readonly string[]).includes(l.market) ? 'Weekly props' : 'Season-long';
+  };
+  /** A short name for one line, without its price. */
+  const label = (l: BoardLine) => {
+    if (l.market === 'moneyline') return `${name(l.pick)} to win`;
+    if (l.pick === 'yes' || l.pick === 'no') return describe(l).title;
+    return `${MARKET_TITLES[l.market]}: ${describe(l).title}`;
+  };
+
+  // A spread or total is one move for both sides, so each game is reported once.
+  const numbered = new Map<string, BoardLine[]>();
+  for (const l of next) {
+    if (!NUMBER_MARKETS.includes(l.market) || !before.has(l.key)) continue;
+    const id = `${l.market}:${l.gameId ?? ''}`;
+    numbered.set(id, [...(numbered.get(id) ?? []), l]);
+  }
+  for (const group of numbered.values()) {
+    const first = group[0];
+    const was = before.get(first.key)!;
+    const parts: string[] = [];
+    if (was.line !== first.line) {
+      if (first.market === 'spread') parts.push(`${name(first.pick)} ${num(was.line)} → ${num(first.line)}`);
+      else parts.push(`${was.line} → ${first.line}`);
+    }
+    for (const l of group) {
+      const b = before.get(l.key)!;
+      if (b.price !== l.price) parts.push(`${side(l)} price ${formatPrice(b.price)} → ${formatPrice(l.price)}`);
+    }
+    const title = first.market === 'spread' ? 'Spread' : first.market === 'total' ? 'Total' : 'Best score of the week';
+    if (parts.length) add(sectionOf(first), `${title}: ${parts.join(', ')}`);
+  }
+
+  const fresh: string[] = [];
+  for (const l of next) {
+    const b = before.get(l.key);
+    if (!b) {
+      fresh.push(`${label(l)} at ${formatPrice(l.price)}`);
+    } else if (!NUMBER_MARKETS.includes(l.market) && (b.price !== l.price || b.line !== l.line)) {
+      const was = b.line !== l.line ? `${num(b.line)} ${formatPrice(b.price)}` : formatPrice(b.price);
+      const now = b.line !== l.line ? `${num(l.line)} ${formatPrice(l.price)}` : formatPrice(l.price);
+      add(sectionOf(l), `${label(l)}: ${was} → ${now}`);
+    }
+  }
+  const dropped = posted.filter((l) => !after.has(l.key)).map((l) => `${label(l)} (was ${formatPrice(l.price)})`);
+  count += fresh.length + dropped.length;
+
+  const out: string[] = [];
+  // Games in schedule order, then weekly props, then season-long.
+  const rank = (section: string) => {
+    if (section === 'Weekly props') return games.length;
+    if (section === 'Season-long') return games.length + 1;
+    return games.findIndex((g) => section === `Week ${g.week} · ${name(g.teamAId)} vs ${name(g.teamBId)}`);
+  };
+  const ordered = [...sections].sort((a, b) => rank(a[0]) - rank(b[0]));
+  for (const [section, items] of ordered) out.push(section, ...items.map((t) => `  ${t}`), '');
+  if (dropped.length) out.push('Coming off the board', ...dropped.map((t) => `  ${t}`), '');
+  if (fresh.length) out.push('New on the board', ...fresh.map((t) => `  ${t}`), '');
+  return { count, text: count ? `What would move (Week ${week})\n\n${out.join('\n').trim()}` : '' };
 }

@@ -2,7 +2,7 @@
 
 import { useMemo, useState } from 'react';
 import type { useBook } from '../hooks/useBook';
-import { blockedReason, buildBoard, type BoardLine } from '../lib/book';
+import { blockedReason, boardChanges, buildBoard, type BoardLine } from '../lib/book';
 import { PARLAY } from '../lib/odds';
 import type { GameModel, SimulationResult, TeamRecord } from '../lib/simulator';
 import type { Game, TeamInfo } from '../lib/types';
@@ -70,6 +70,13 @@ export function Sportsbook({
     () => (sim && localWeek !== null ? buildBoard(localWeek, games, models, sim) : null),
     [sim, localWeek, games, models],
   );
+
+  // What a re-post would change against the lines bettors see now.
+  const changes = useMemo(() => {
+    const up = state?.board;
+    if (!up || up.stale || !localBoard || up.week !== localWeek) return null;
+    return boardChanges(up.lines, localBoard, up.week, games, (id) => teams[id]?.name ?? id);
+  }, [state?.board, localBoard, localWeek, games, teams]);
 
   const preview = status === 'unavailable';
   const posted = state?.board && !state.board.stale ? state.board : null;
@@ -257,7 +264,7 @@ export function Sportsbook({
       </Section>
 
       {state?.me?.commissioner && adminOpen && (
-        <CommissionerTools state={state} teams={teams} games={games} act={act} onPost={post} canPrice={localBoard !== null} />
+        <CommissionerTools state={state} teams={teams} games={games} act={act} onPost={post} canPrice={localBoard !== null} changes={changes} />
       )}
 
       {status === 'error' && (

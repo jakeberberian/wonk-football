@@ -152,13 +152,13 @@ that has gone short. Everything is kept on the bet (`cashed_out`, `cashout_value
 `cashout_margin`) and in the odds log. Tune it under `league_info` key `book`,
 field `cashout`: `enabled`, `margin`, `minAgeMinutes`, `futures`.
 
-Commissioner only: the Bet Manager tab, all in one place. Overview (what the open
-bets could cost and how the book is doing, with charts), Post (post or re-post the
-week's lines, with a plain-text list of what would move), Liability (worst case by
-line, who has the money, who is beating the market, cash out and risk switches),
-Odds (every price move), Bets (every bet, with a CSV download) and People (sign-ins
-and PIN resets). The database has the same rows as `book_bet_fact` and
-`book_leg_fact`. Prices are kept as American and decimal.
+Commissioner only: the Bet Manager tab, all in one place, with four sections.
+Overview (what the open bets could cost and how the book is doing, with charts),
+Lines (post or re-post the week's lines with a plain-text list of what would move,
+plus the risk-rule and sell-back switches), Bets (By line: worst case, who has the
+money, take down and buy back; Every bet: cards in team names with person and status
+filters and a CSV download; Line moves: every price move) and People (sign-ins and
+PIN resets). The database has the same rows as `book_bet_fact` and `book_leg_fact`. Prices are kept as American and decimal.
 
 Pricing lives in `src/lib/odds.ts`:
 

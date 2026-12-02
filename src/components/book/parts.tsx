@@ -5,7 +5,7 @@ import { formatLine, formatPrice } from '../../lib/odds';
 
 /** Play money, with cents only when there are some. */
 export const bucks = (value: number): string =>
-  `$${value.toLocaleString('en-US', {
+  `${value < 0 ? '−' : ''}$${Math.abs(value).toLocaleString('en-US', {
     minimumFractionDigits: Number.isInteger(value) ? 0 : 2,
     maximumFractionDigits: 2,
   })}`;

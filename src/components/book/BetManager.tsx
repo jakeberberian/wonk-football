@@ -8,7 +8,8 @@ import { Segmented, type TeamLookup } from '../ui';
 import { BetFact, Liabilities, needsLines, OddsHistory, People, PRIMARY, WhatMoved, type Act } from './Account';
 import { Bookmaker } from './Bookmaker';
 
-type Section = 'overview' | 'post' | 'liability' | 'odds' | 'bets' | 'people';
+type Section = 'overview' | 'lines' | 'bets' | 'people';
+type BetView = 'open' | 'every' | 'moves';
 
 /** The commissioner's workspace: post lines, watch liabilities and odds, see every bet, manage people. */
 export function BetManager({
@@ -30,7 +31,7 @@ export function BetManager({
   changes: BoardChanges | null;
 }) {
   // With no lines up yet, start where the work is, and stay there after posting.
-  const [section, setChosen] = useState<Section>(() => (needsLines(state) ? 'post' : 'overview'));
+  const [section, setChosen] = useState<Section>(() => (needsLines(state) ? 'lines' : 'overview'));
 
   return (
     <div className="space-y-4" data-bet-manager>
@@ -41,54 +42,19 @@ export function BetManager({
         compact
         options={[
           { value: 'overview', label: 'Overview' },
-          { value: 'post', label: needsLines(state) ? 'Post •' : 'Post' },
-          { value: 'liability', label: 'Liability' },
-          { value: 'odds', label: 'Odds' },
+          { value: 'lines', label: needsLines(state) ? 'Lines •' : 'Lines' },
           { value: 'bets', label: 'Bets' },
           { value: 'people', label: 'People' },
         ]}
       />
       {section === 'overview' && <Bookmaker state={state} games={games} teams={teams} act={act} />}
-      {section === 'post' && <PostLines state={state} onPost={onPost} canPrice={canPrice} changes={changes} />}
-      {section === 'liability' && (
-        <div className="space-y-3" data-liability-section>
-          <div className="flex flex-wrap items-center gap-2 text-sm">
-            <button
-              type="button"
-              aria-pressed={state.settings.cashout?.enabled !== false}
-              data-cashout-switch
-              onClick={() => void act('cashoutset', { enabled: state.settings.cashout?.enabled === false })}
-              className="min-h-10 rounded-full border border-line px-4 text-sm font-bold"
-            >
-              Cash out: {state.settings.cashout?.enabled === false ? 'off' : 'on'}
-            </button>
-            <button
-              type="button"
-              aria-pressed={state.settings.risk?.enabled !== false}
-              data-risk-switch
-              onClick={() => void act('riskset', { enabled: state.settings.risk?.enabled === false })}
-              className="min-h-10 rounded-full border border-line px-4 text-sm font-bold"
-            >
-              Risk rules: {state.settings.risk?.enabled === false ? 'off' : 'on'}
-            </button>
-            <span className="text-xs text-muted">
-              Risk rules shorten, cap and take down lines on their own when too much money piles up on one side.
-              Bettors can sell weekly bets back for 20% off. Turn on “buying back” under a season-long line to get out
-              from under it.
-            </span>
-          </div>
-          <Liabilities
-            teams={teams}
-            games={games}
-            act={act}
-            board={state.board?.lines ?? []}
-            bought={state.settings.cashout?.futures ?? []}
-            held={state.settings.risk?.hold ?? []}
-          />
+      {section === 'lines' && (
+        <div className="space-y-5">
+          <PostLines state={state} onPost={onPost} canPrice={canPrice} changes={changes} />
+          <LineRules state={state} act={act} />
         </div>
       )}
-      {section === 'odds' && <OddsHistory teams={teams} games={games} act={act} />}
-      {section === 'bets' && <BetFact act={act} />}
+      {section === 'bets' && <Bets state={state} teams={teams} games={games} act={act} />}
       {section === 'people' && <People teams={teams} act={act} me={state.me?.teamId ?? ''} />}
     </div>
   );
@@ -148,6 +114,96 @@ function PostLines({
           {message.text}
         </p>
       )}
+    </div>
+  );
+}
+
+/** The two switches that decide how the book protects itself. */
+function LineRules({ state, act }: { state: BookState; act: Act }) {
+  const cashout = state.settings.cashout?.enabled !== false;
+  const risk = state.settings.risk?.enabled !== false;
+  const row = 'flex items-center justify-between gap-3 border-t border-line py-2';
+  return (
+    <section data-line-rules aria-label="Line rules">
+      <h3 className="text-sm font-bold">Protect the book</h3>
+      <div className={row}>
+        <p className="min-w-0 text-sm">
+          <span className="block font-semibold">Risk rules</span>
+          <span className="block text-xs text-muted">
+            Shorten, cap and take down lines on their own when too much money piles up on one side.
+          </span>
+        </p>
+        <button
+          type="button"
+          aria-pressed={risk}
+          data-risk-switch
+          onClick={() => void act('riskset', { enabled: !risk })}
+          className="min-h-10 shrink-0 rounded-full border border-line px-4 text-sm font-bold"
+        >
+          {risk ? 'On' : 'Off'}
+        </button>
+      </div>
+      <div className={row}>
+        <p className="min-w-0 text-sm">
+          <span className="block font-semibold">Sell-back</span>
+          <span className="block text-xs text-muted">
+            Bettors can sell weekly bets back for 20% off. Season-long lines get their own “buying back” switch under Bets.
+          </span>
+        </p>
+        <button
+          type="button"
+          aria-pressed={cashout}
+          data-cashout-switch
+          onClick={() => void act('cashoutset', { enabled: !cashout })}
+          className="min-h-10 shrink-0 rounded-full border border-line px-4 text-sm font-bold"
+        >
+          {cashout ? 'On' : 'Off'}
+        </button>
+      </div>
+    </section>
+  );
+}
+
+/** Everything about bets in one place: what is riding on each line, every bet, and how lines have moved. */
+function Bets({
+  state,
+  teams,
+  games,
+  act,
+}: {
+  state: BookState;
+  teams: TeamLookup;
+  games: readonly Game[];
+  act: Act;
+}) {
+  const [view, setView] = useState<BetView>('open');
+  return (
+    <div className="space-y-3" data-bets-section>
+      <Segmented
+        label="Bets views"
+        value={view}
+        onChange={setView}
+        compact
+        options={[
+          { value: 'open', label: 'By line' },
+          { value: 'every', label: 'Every bet' },
+          { value: 'moves', label: 'Line moves' },
+        ]}
+      />
+      {view === 'open' && (
+        <div data-liability-section>
+          <Liabilities
+            teams={teams}
+            games={games}
+            act={act}
+            board={state.board?.lines ?? []}
+            bought={state.settings.cashout?.futures ?? []}
+            held={state.settings.risk?.hold ?? []}
+          />
+        </div>
+      )}
+      {view === 'every' && <BetFact act={act} teams={teams} games={games} />}
+      {view === 'moves' && <OddsHistory teams={teams} games={games} act={act} />}
     </div>
   );
 }

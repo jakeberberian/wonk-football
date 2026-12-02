@@ -8,7 +8,6 @@ import {
   WEEK_MARKETS,
   groupExposure,
   lineKey,
-  sharpness,
   betFactCsv,
   type AdminPerson,
   type BetFactRow,
@@ -17,11 +16,12 @@ import {
   type BookState,
   type ExposureParlays,
   type ExposurePick,
+  type Market,
   type OddsLogRow,
 } from '../../lib/book';
 import type { Game } from '../../lib/types';
 import type { TeamInfo } from '../../lib/types';
-import type { TeamLookup } from '../ui';
+import { Segmented, type TeamLookup } from '../ui';
 import { formatDecimal, formatLine, formatPrice } from '../../lib/odds';
 import { bucks, easternTime } from './parts';
 
@@ -401,30 +401,18 @@ export function Liabilities({
   const shown = all ? groups : groups.slice(0, 6);
   const name = (id: string) => teams[id]?.name ?? id;
   const who = (id: string) => teams[id]?.manager ?? id;
-  const sharp = sharpness(data.picks, board);
 
   if (!groups.length && !data.parlays.bets) {
     return <p className="text-sm text-muted" data-liabilities>No open bets.</p>;
   }
   return (
     <div data-liabilities>
-      <dl className="grid grid-cols-3 gap-2 text-sm">
-        <div className="rounded-lg bg-card p-2">
-          <dt className="text-xs text-muted">Open handle</dt>
-          <dd className="font-bold tabular-nums" data-handle>{bucks(handle)}</dd>
-        </div>
-        <div className="rounded-lg bg-card p-2">
-          <dt className="text-xs text-muted">Parlays</dt>
-          <dd className="font-bold tabular-nums">{bucks(data.parlays.stake)}</dd>
-        </div>
-        <div className="rounded-lg bg-card p-2">
-          <dt className="text-xs text-muted">If it all goes wrong</dt>
-          <dd className="font-bold tabular-nums text-bad" data-ceiling>{bucks(ceiling)}</dd>
-        </div>
-      </dl>
-      <p className="mt-1 text-xs text-muted">
-        The last number is the worst case on every line at once. Parlays count as if every one hits. Real losses should
-        be far smaller.
+      <p className="text-sm" data-handle-line>
+        <b className="tabular-nums" data-handle>{bucks(handle)}</b> riding on open bets. Worst case if every line misses at
+        once: <b className="tabular-nums text-bad" data-ceiling>{bucks(ceiling)}</b>.
+      </p>
+      <p className="mt-0.5 text-xs text-muted">
+        Parlays count as if every one hits. Real losses should be far smaller.
       </p>
       <ul className="mt-2">
         {shown.map((g) => {
@@ -524,29 +512,6 @@ export function Liabilities({
           Parlays: {data.parlays.who.map((w) => `${who(w.teamId)} ${bucks(w.stake)} (${w.legs} legs)`).join(', ')}
         </p>
       )}
-      {sharp.length > 0 && (
-        <div className="mt-3 border-t border-line pt-3" data-sharp>
-          <h4 className="text-sm font-bold">Who’s beating the market</h4>
-          <p className="text-xs text-muted">
-            How much better the current price is than the one each person took, in points of chance. Plus means they
-            got ahead of a move. Few bets make this noisy.
-          </p>
-          <ul className="mt-1">
-            {sharp.map((r) => (
-              <li key={r.teamId} className="flex items-center justify-between gap-3 border-t border-line py-1.5 text-sm">
-                <span className="min-w-0 truncate font-semibold">{who(r.teamId)}</span>
-                <span className="shrink-0 tabular-nums text-xs text-muted">
-                  {r.bets} {r.bets === 1 ? 'bet' : 'bets'} · {bucks(r.stake)}
-                </span>
-                <span className={`w-14 shrink-0 text-right font-bold tabular-nums ${r.clv > 0.05 ? 'text-in' : r.clv < -0.05 ? 'text-bad' : ''}`}>
-                  {r.clv > 0 ? '+' : ''}
-                  {r.clv.toFixed(1)}
-                </span>
-              </li>
-            ))}
-          </ul>
-        </div>
-      )}
     </div>
   );
 }
@@ -611,11 +576,33 @@ export function OddsHistory({ teams, games, act }: { teams: TeamLookup; games: r
   );
 }
 
-/** Every bet as one row, with a download for a spreadsheet. */
-export function BetFact({ act }: { act: Act }) {
+const RESULT_WORDS: Record<BetFactRow['result'], string> = {
+  open: 'Open',
+  won: 'Won',
+  lost: 'Lost',
+  void: 'Refunded',
+  cashed: 'Sold back',
+};
+
+/** A bet's title and detail in team names, never ids. */
+function betWords(r: BetFactRow, games: readonly Game[], name: (id: string) => string): { title: string; detail: string } {
+  if (r.is_parlay) return { title: `${r.legs ?? 0}-leg parlay`, detail: `Week ${r.week}` };
+  const text = describeBet(
+    { market: r.market as Market, gameId: r.game_id, pick: r.pick, line: r.line },
+    r.week,
+    games,
+    name,
+  );
+  return { title: text.title, detail: text.detail.replace(/ · $/, '') };
+}
+
+/** Every bet, newest first, as cards that read on a phone. Filter by person or status; download for a spreadsheet. */
+export function BetFact({ act, teams, games }: { act: Act; teams: TeamLookup; games: readonly Game[] }) {
   const [rows, setRows] = useState<BetFactRow[] | null>(null);
   const [error, setError] = useState('');
   const [all, setAll] = useState(false);
+  const [status, setStatus] = useState<'all' | 'open' | 'settled'>('all');
+  const [person, setPerson] = useState('');
 
   const load = useCallback(async () => {
     const reply = await act('betfact');
@@ -635,21 +622,51 @@ export function BetFact({ act }: { act: Act }) {
   if (error) return <p className="text-sm font-semibold text-bad">{error}</p>;
   if (!rows) return <p className="text-sm text-muted">Loading…</p>;
 
+  const name = (id: string) => teams[id]?.name ?? id;
   const download = () => {
     const url = URL.createObjectURL(new Blob([betFactCsv(rows)], { type: 'text/csv' }));
     const link = document.createElement('a');
     link.href = url;
-    link.download = `wonk-betfact-${new Date().toISOString().slice(0, 10)}.csv`;
+    link.download = `wonk-bets-${new Date().toISOString().slice(0, 10)}.csv`;
     link.click();
     URL.revokeObjectURL(url);
   };
-  const shown = all ? rows : rows.slice(0, 15);
-  const result = (r: BetFactRow) => (r.result === 'open' ? 'Open' : r.result === 'void' ? 'Refunded' : r.result === 'cashed' ? 'Cashed out' : r.result === 'won' ? 'Won' : 'Lost');
+  const bettors = [...new Map(rows.map((r) => [r.team_id, r.manager])).entries()].sort((a, b) => a[1].localeCompare(b[1]));
+  const matching = rows.filter(
+    (r) =>
+      (!person || r.team_id === person) &&
+      (status === 'all' || (status === 'open' ? r.result === 'open' : r.result !== 'open')),
+  );
+  const shown = all ? matching : matching.slice(0, 20);
+  const stake = matching.reduce((sum, r) => sum + r.stake, 0);
 
   return (
-    <div data-betfact>
-      <div className="flex items-center justify-between gap-3">
-        <p className="text-sm text-muted">{rows.length} {rows.length === 1 ? 'bet' : 'bets'}, newest first.</p>
+    <div className="space-y-2" data-betfact>
+      <Segmented
+        label="Which bets"
+        value={status}
+        onChange={setStatus}
+        compact
+        options={[
+          { value: 'all', label: 'All' },
+          { value: 'open', label: 'Open' },
+          { value: 'settled', label: 'Settled' },
+        ]}
+      />
+      <div className="flex items-center gap-2">
+        <select
+          aria-label="Person"
+          value={person}
+          onChange={(e) => setPerson(e.target.value)}
+          className="min-h-10 min-w-0 flex-1 rounded-lg border border-faint/50 bg-page px-2 text-sm text-ink"
+        >
+          <option value="">Everyone</option>
+          {bettors.map(([id, manager]) => (
+            <option key={id} value={id}>
+              {manager}
+            </option>
+          ))}
+        </select>
         <button
           type="button"
           onClick={download}
@@ -659,52 +676,48 @@ export function BetFact({ act }: { act: Act }) {
           Download CSV
         </button>
       </div>
-      {rows.length > 0 && (
-        <div className="mt-2 overflow-x-auto">
-          <table className="w-full min-w-[34rem] text-left text-xs tabular-nums">
-            <thead className="text-muted">
-              <tr>
-                <th className="py-1 pr-2 font-semibold">Who</th>
-                <th className="py-1 pr-2 font-semibold">Bet</th>
-                <th className="py-1 pr-2 text-right font-semibold">Price</th>
-                <th className="py-1 pr-2 text-right font-semibold">Stake</th>
-                <th className="py-1 pr-2 text-right font-semibold">To win</th>
-                <th className="py-1 pr-2 font-semibold">Result</th>
-                <th className="py-1 text-right font-semibold">Net</th>
-              </tr>
-            </thead>
-            <tbody>
-              {shown.map((r) => (
-                <tr key={r.bet_id} className="border-t border-line align-top" data-bet-row={r.bet_id}>
-                  <td className="py-1 pr-2 font-semibold">{r.manager}</td>
-                  <td className="py-1 pr-2">
-                    {r.is_parlay ? `${r.legs}-leg parlay` : `${r.market.replace(/_/g, ' ')} ${r.pick}${r.line === null ? '' : ` ${r.line}`}`}
-                    <span className="block text-muted">Wk {r.week}{r.matchup ? ` · ${r.matchup}` : ''}</span>
-                  </td>
-                  <td className="py-1 pr-2 text-right">
-                    {formatPrice(r.price)}
-                    <span className="block text-muted">{r.decimal_price.toFixed(2)}</span>
-                  </td>
-                  <td className="py-1 pr-2 text-right">{bucks(r.stake)}</td>
-                  <td className="py-1 pr-2 text-right">{bucks(r.to_win)}</td>
-                  <td className="py-1 pr-2">{result(r)}</td>
-                  <td className={`py-1 text-right font-bold ${r.net === null ? 'text-muted' : r.net > 0 ? 'text-in' : r.net < 0 ? 'text-bad' : ''}`}>
-                    {r.net === null ? '' : bucks(r.net)}
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      )}
-      {rows.length > 15 && (
+      <p className="text-sm text-muted">
+        {matching.length} {matching.length === 1 ? 'bet' : 'bets'} · {bucks(stake)} in
+      </p>
+      {!matching.length && <p className="text-sm text-muted">No bets match.</p>}
+      <ul>
+        {shown.map((r) => {
+          const text = betWords(r, games, name);
+          return (
+            <li key={r.bet_id} className="border-t border-line py-2" data-bet-row={r.bet_id}>
+              <div className="flex items-start justify-between gap-3">
+                <p className="min-w-0 text-sm">
+                  <span className="block font-bold leading-tight">{text.title}</span>
+                  <span className="block text-xs text-muted">{text.detail}</span>
+                </p>
+                <p className="shrink-0 text-right text-sm tabular-nums">
+                  <span className="block font-bold">{bucks(r.stake)}</span>
+                  <span className="block text-xs text-muted">
+                    at {formatPrice(r.price)}
+                  </span>
+                </p>
+              </div>
+              <p className="mt-0.5 flex items-center justify-between gap-3 text-xs text-muted">
+                <span className="min-w-0 truncate">
+                  <b className="text-ink">{r.manager}</b> · {easternTime(r.placed_at)}
+                </span>
+                <span
+                  className={`shrink-0 font-bold ${r.net === null ? '' : r.net > 0 ? 'text-in' : r.net < 0 ? 'text-bad' : ''}`}
+                >
+                  {r.result === 'open'
+                    ? `Open · to win ${bucks(r.to_win)}`
+                    : `${RESULT_WORDS[r.result]}${r.net === null ? '' : ` · ${bucks(r.net)}`}`}
+                </span>
+              </p>
+            </li>
+          );
+        })}
+      </ul>
+      {matching.length > 20 && (
         <button type="button" onClick={() => setAll(!all)} className="min-h-10 text-sm font-semibold text-accent">
-          {all ? 'Show fewer' : `Show all ${rows.length}`}
+          {all ? 'Show fewer' : `Show all ${matching.length}`}
         </button>
       )}
-      <p className="mt-1 text-xs text-muted">
-        The same rows are in the database as <code>book_bet_fact</code>, with <code>book_leg_fact</code> for parlay legs.
-      </p>
     </div>
   );
 }
@@ -825,7 +838,7 @@ export function WhatMoved({ changes }: { changes: BoardChanges }) {
     <div className="space-y-2" data-what-moved>
       <div className="flex items-center justify-between gap-2">
         <h4 className="text-sm font-bold">
-          What’s moved {changes.count > 0 && <span className="font-normal text-muted">· {changes.count} lines</span>}
+          What’s moved {changes.count > 0 && <span className="font-normal text-muted">· {changes.count} {changes.count === 1 ? 'line' : 'lines'}</span>}
         </h4>
         {changes.count > 0 && (
           <button type="button" onClick={copy} className="min-h-10 rounded-full border border-line px-4 text-sm font-bold">

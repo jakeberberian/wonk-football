@@ -157,6 +157,11 @@ language sql immutable as $$
   select case when price > 0 then 1 + price / 100.0 else 1 + 100.0 / -price end;
 $$;
 
+-- The same price as decimal odds: what $1 returns, stake included. It makes
+-- exposure easy to read, so it is kept next to every American price.
+alter table public.book_bets
+  add column if not exists decimal_price numeric(9, 4) generated always as (public.book_decimal(price)) stored;
+
 -- The price of a parlay, or null if it isn't allowed. Same rules as parlayPrice()
 -- in src/lib/odds.ts: two or three legs, part of the multiplied winnings paid,
 -- rounded toward the house, +2500 at the longest.
@@ -488,6 +493,227 @@ begin
 end;
 $$;
 
+-- Prices as they stand now: the posted price, moved toward where the money is.
+-- A two-sided market (a game line, or a yes/no or over/under pair) moves both
+-- sides by how lopsided the handle is. Every other line gets shorter as money
+-- comes in on it. The limits live in the book settings under "move".
+-- Prices as they stand now. Money on one side moves that side's number first, in
+-- half points, then its price. Computed on every read, so it is current to the
+-- last bet. A bet keeps the number and price it was placed at. Tunable under
+-- league_info 'book' -> 'move'; a cap of 0 turns that part off.
+create or replace function public.book_live_lines(p_lines jsonb, p_week int) returns jsonb
+language sql stable set search_path = public, extensions as $$
+  with cfg as (
+    select
+      coalesce((select (value -> 'move' ->> 'capTwoWay')::numeric from league_info where key = 'book'), 0.06) as cap2,
+      coalesce((select (value -> 'move' ->> 'fullTwoWay')::numeric from league_info where key = 'book'), 500) as full2,
+      coalesce((select (value -> 'move' ->> 'capOneWay')::numeric from league_info where key = 'book'), 0.05) as cap1,
+      coalesce((select (value -> 'move' ->> 'fullOneWay')::numeric from league_info where key = 'book'), 250) as full1,
+      coalesce((select (value -> 'move' ->> 'capPoints')::numeric from league_info where key = 'book'), 3) as cappts,
+      coalesce((select (value -> 'move' ->> 'pointValue')::numeric from league_info where key = 'book'), 0.012) as pv
+  ),
+  l as (
+    select e, o, e ->> 'market' as m, e ->> 'gameId' as g, e ->> 'pick' as pk,
+      (e ->> 'line')::numeric as ln, (e ->> 'price')::numeric as price
+    from jsonb_array_elements(p_lines) with ordinality t(e, o)
+  ),
+  -- Open money only. A weekly market starts over each week and a future keeps
+  -- its handle until it settles.
+  h as (
+    select l.o, coalesce(sum(b.stake), 0) as stake
+    from l left join book_bets b
+      on not b.voided and b.legs is null and b.market = l.m
+      and b.game_id is not distinct from l.g and b.pick = l.pk
+      and (l.m in ('spread', 'total') or b.line is not distinct from l.ln)
+      and (b.week = p_week or b.market not in ('moneyline', 'spread', 'total', 'top_scorer', 'low_scorer',
+                                               'best_score', 'nailbiter', 'two_hundred', 'loses_150', 'week_high'))
+      and public.book_result(b) = 'open'
+    group by l.o
+  ),
+  j as (
+    select l.*, h.stake,
+      count(*) over (partition by l.m, l.g) as n,
+      sum(h.stake) over (partition by l.m, l.g) as total,
+      case when l.price < 0 then -l.price / (-l.price + 100) else 100 / (l.price + 100) end as ip
+    from l join h using (o)
+  ),
+  mv as (
+    select j.*, cfg.cappts, cfg.pv,
+      case
+        when n = 2 and (m in ('moneyline', 'spread', 'total') or pk in ('yes', 'no', 'over', 'under'))
+          then cfg.cap2 * (stake - (total - stake)) / greatest(total, cfg.full2)
+        else cfg.cap1 * least(1, stake / cfg.full1)
+      end as move
+    from j cross join cfg
+  ),
+  pts as (
+    select mv.*,
+      sign(move) as s,
+      case when m in ('spread', 'total') and n = 2 and ln is not null
+        then least(cappts, floor(abs(move) / (pv * 0.5)) * 0.5) else 0 end as d
+    from mv
+  ),
+  np as (
+    select pts.*,
+      move - sign(move) * d * pv as rest,
+      case when m = 'total' and pk = 'under' then ln - s * d
+           when m = 'total' then ln + s * d
+           when m = 'spread' then ln - s * d
+           else ln end as newline
+    from pts
+  ),
+  nip as (
+    select np.*,
+      case when rest >= 0 then least(ip + rest, greatest(ip, 0.95))
+           else greatest(ip + rest, least(ip, 0.0385)) end as q
+    from np
+  ),
+  pr as (
+    select nip.*,
+      case when abs(rest) < 0.005 then price
+           when q >= 0.5 then -greatest(100, round(100 * q / (1 - q) / 5) * 5)
+           else least(2500, greatest(100, round(100 * (1 - q) / q / 5) * 5)) end as newprice
+    from nip
+  )
+  select coalesce(jsonb_agg(
+    case when newprice <> price or newline is distinct from ln
+      then (case when newline is distinct from ln
+                 then jsonb_set(jsonb_set(e, '{line}', to_jsonb(newline)), '{openLine}', to_jsonb(ln))
+                 else e end)
+           || (case when newprice <> price
+                    then jsonb_build_object('price', newprice::int, 'open', price::int)
+                    else '{}'::jsonb end)
+      else e end
+    order by o), '[]'::jsonb)
+  from pr;
+$$;
+
+-- Every change to a price or number, so there is a record of how they moved.
+create table if not exists public.book_odds_log (
+  id bigint generated always as identity primary key,
+  at timestamptz not null default now(),
+  board_id bigint not null references public.book_boards (id),
+  week int not null,
+  key text not null,
+  market text not null,
+  game_id text,
+  pick text not null,
+  line numeric(6, 2),
+  price int not null,
+  decimal_price numeric(9, 4) generated always as (public.book_decimal(price)) stored,
+  posted_line numeric(6, 2),
+  posted_price int not null,
+  posted_decimal numeric(9, 4) generated always as (public.book_decimal(posted_price)) stored,
+  reason text not null
+);
+create index if not exists book_odds_log_board_idx on public.book_odds_log (board_id, key, id);
+alter table public.book_odds_log enable row level security;
+revoke all on public.book_odds_log from anon, authenticated;
+
+create or replace function public.book_log_odds(p_board bigint, p_reason text) returns void
+language plpgsql set search_path = public, extensions as $$
+begin
+  insert into book_odds_log (board_id, week, key, market, game_id, pick, line, price, posted_line, posted_price, reason)
+  select b.id, b.week, e ->> 'key', e ->> 'market', e ->> 'gameId', e ->> 'pick',
+         (e ->> 'line')::numeric, (e ->> 'price')::int,
+         coalesce((e ->> 'openLine')::numeric, (e ->> 'line')::numeric),
+         coalesce((e ->> 'open')::int, (e ->> 'price')::int), p_reason
+  from book_boards b, jsonb_array_elements(book_live_lines(b.lines, b.week)) e
+  where b.id = p_board
+    and not exists (
+      select 1 from book_odds_log x
+      where x.id = (select max(y.id) from book_odds_log y where y.board_id = b.id and y.key = e ->> 'key')
+        and x.price = (e ->> 'price')::int and x.line is not distinct from (e ->> 'line')::numeric);
+end;
+$$;
+
+create or replace function public.book_log_board() returns trigger
+language plpgsql set search_path = public, extensions as $$
+begin
+  perform book_log_odds(new.id, 'posted');
+  return new;
+end;
+$$;
+
+create or replace function public.book_log_bet() returns trigger
+language plpgsql set search_path = public, extensions as $$
+begin
+  perform book_log_odds(new.board_id, case when new.market = 'parlay' then 'parlay' when tg_op = 'UPDATE' then 'void' else 'bet' end);
+  return new;
+end;
+$$;
+
+-- One row per bet, for analysis. Parlays also have a row per leg below. Read it
+-- from the Supabase dashboard or download it from the commissioner menu.
+create or replace view public.book_bet_fact with (security_invoker = true) as
+select
+  (l.bet).id as bet_id,
+  (l.bet).placed_at,
+  (l.bet).closes_at,
+  (l.bet).week,
+  (l.bet).board_id,
+  (l.bet).team_id,
+  t.manager,
+  t.name as team_name,
+  (l.bet).market,
+  (l.bet).market = 'parlay' as is_parlay,
+  jsonb_array_length((l.bet).legs) as legs,
+  (l.bet).game_id,
+  case when ga.id is not null then ta.name || ' vs ' || tb.name end as matchup,
+  (l.bet).pick,
+  (l.bet).line,
+  (l.bet).price,
+  (l.bet).decimal_price,
+  round(1 / (l.bet).decimal_price, 4) as implied_chance,
+  pl.posted_price,
+  pl.posted_line,
+  (l.bet).stake,
+  round((l.bet).stake * ((l.bet).decimal_price - 1), 2) as to_win,
+  round((l.bet).stake * (l.bet).decimal_price, 2) as returns,
+  l.result,
+  case when l.result <> 'open' then l.paid end as paid,
+  case when l.result <> 'open' then l.paid - (l.bet).stake end as net,
+  (l.bet).voided
+from book_ledger() l
+join teams t on t.id = (l.bet).team_id
+left join games ga on ga.id = (l.bet).game_id
+left join teams ta on ta.id = ga.team_a
+left join teams tb on tb.id = ga.team_b
+left join book_boards bd on bd.id = (l.bet).board_id
+left join lateral (
+  select (e ->> 'price')::int as posted_price, (e ->> 'line')::numeric as posted_line
+  from jsonb_array_elements(bd.lines) e
+  where e ->> 'key' = concat((l.bet).market, ':', coalesce((l.bet).game_id, ''), ':', (l.bet).pick)
+  limit 1
+) pl on true;
+
+create or replace view public.book_leg_fact with (security_invoker = true) as
+select
+  b.id as bet_id,
+  g.n as leg_no,
+  b.team_id,
+  e ->> 'gameId' as game_id,
+  e ->> 'market' as market,
+  e ->> 'pick' as pick,
+  (e ->> 'line')::numeric as line,
+  (e ->> 'price')::int as price,
+  public.book_decimal((e ->> 'price')::int) as decimal_price,
+  public.book_game_result(e ->> 'gameId', e ->> 'market', e ->> 'pick', (e ->> 'line')::numeric) as result
+from book_bets b
+cross join lateral jsonb_array_elements(b.legs) with ordinality g(e, n)
+where b.legs is not null;
+
+revoke all on public.book_bet_fact, public.book_leg_fact from anon, authenticated;
+grant select on public.book_bet_fact, public.book_leg_fact to service_role;
+
+drop trigger if exists book_log_board on public.book_boards;
+create trigger book_log_board after insert on public.book_boards
+  for each row execute function public.book_log_board();
+drop trigger if exists book_log_bet on public.book_bets;
+create trigger book_log_bet after insert or update of voided on public.book_bets
+  for each row execute function public.book_log_bet();
+
+
 -- The one door in. Returns {"error": "..."} instead of raising, so that a failed
 -- PIN attempt is still counted.
 create or replace function public.book_api(action text, payload jsonb) returns jsonb
@@ -542,7 +768,7 @@ begin
       'nextWeek', book_next_week(),
       'nextClosesAt', (select closes_at from book_weeks where week = book_next_week()),
       'board', case when board.id is null then null else jsonb_build_object(
-        'id', board.id, 'week', board.week, 'lines', board.lines, 'postedAt', board.posted_at,
+        'id', board.id, 'week', board.week, 'lines', book_live_lines(board.lines, board.week), 'postedAt', board.posted_at,
         'closesAt', cutoff, 'open', is_open, 'stale', board.stamp <> book_stamp()) end,
       'claimed', (select coalesce(jsonb_agg(team_id order by team_id), '[]') from book_accounts),
       'leaderboard', (
@@ -641,6 +867,58 @@ begin
       ) order by t.id)
       from teams t left join book_accounts a on a.team_id = t.id));
   end if;
+  -- What the book owes on open bets, by line, and who has the money on it.
+  if action = 'exposure' then
+    if me <> commissioner then
+      return jsonb_build_object('error', 'Only the commissioner can see this.');
+    end if;
+    return jsonb_build_object('ok', true,
+      'lines', coalesce((
+        select jsonb_agg(jsonb_build_object(
+          'week', q.week, 'market', q.market, 'gameId', q.game_id, 'line', q.line, 'pick', q.pick,
+          'bets', q.bets, 'stake', q.stake, 'returns', q.returns, 'who', q.who)
+          order by q.week, q.market, q.game_id, q.line, q.pick)
+        from (
+          select b.week, b.market, b.game_id, b.line, b.pick, count(*) as bets, sum(b.stake) as stake,
+                 sum(public.book_return(b.stake, b.price)) as returns,
+                 jsonb_agg(jsonb_build_object('teamId', b.team_id, 'stake', b.stake, 'price', b.price, 'decimal', b.decimal_price,
+                                              'line', b.line, 'at', b.placed_at) order by b.placed_at) as who
+          from book_bets b
+          where not b.voided and b.legs is null and public.book_result(b) = 'open'
+          group by b.week, b.market, b.game_id, b.line, b.pick
+        ) q), '[]'::jsonb),
+      'parlays', (
+        select jsonb_build_object('bets', count(*), 'stake', coalesce(sum(b.stake), 0),
+                                  'returns', coalesce(sum(public.book_return(b.stake, b.price)), 0),
+                                  'who', coalesce(jsonb_agg(jsonb_build_object('teamId', b.team_id, 'stake', b.stake,
+                                          'price', b.price, 'decimal', b.decimal_price, 'legs', jsonb_array_length(b.legs), 'at', b.placed_at)
+                                          order by b.placed_at), '[]'::jsonb))
+        from book_bets b
+        where not b.voided and b.legs is not null and public.book_result(b) = 'open'));
+  end if;
+
+  -- Every bet as a flat row, for analysis and download.
+  if action = 'betfact' then
+    if me <> commissioner then
+      return jsonb_build_object('error', 'Only the commissioner can see this.');
+    end if;
+    return jsonb_build_object('ok', true, 'bets', coalesce((
+      select jsonb_agg(to_jsonb(f) order by f.bet_id desc)
+      from (select * from book_bet_fact order by bet_id desc limit 5000) f), '[]'::jsonb));
+  end if;
+
+  -- Every price and number the board has shown, newest first.
+  if action = 'oddslog' then
+    if me <> commissioner then
+      return jsonb_build_object('error', 'Only the commissioner can see this.');
+    end if;
+    return jsonb_build_object('ok', true, 'log', coalesce((
+      select jsonb_agg(jsonb_build_object(
+        'id', x.id, 'at', x.at, 'week', x.week, 'key', x.key, 'market', x.market, 'gameId', x.game_id,
+        'pick', x.pick, 'line', x.line, 'price', x.price, 'decimal', x.decimal_price, 'postedLine', x.posted_line,
+        'postedPrice', x.posted_price, 'postedDecimal', x.posted_decimal, 'reason', x.reason) order by x.id desc)
+      from (select * from book_odds_log where reason <> 'posted' order by id desc limit 300) x), '[]'::jsonb));
+  end if;
   if action = 'post' then
     if me <> commissioner then
       return jsonb_build_object('error', 'Only the commissioner can post lines.');
@@ -677,8 +955,10 @@ begin
     end if;
 
     for leg in select * from jsonb_array_elements(payload -> 'legs') loop
-      select e into offer from jsonb_array_elements(board.lines) e where e ->> 'key' = leg ->> 'key';
-      if offer is null or (offer ->> 'price')::numeric is distinct from (leg ->> 'price')::numeric then
+      select e into offer from jsonb_array_elements(book_live_lines(board.lines, board.week)) e where e ->> 'key' = leg ->> 'key';
+      if offer is null or (offer ->> 'price')::numeric is distinct from (leg ->> 'price')::numeric
+         or ((leg -> 'line') is not null and (leg ->> 'line')::numeric is distinct from (offer ->> 'line')::numeric)
+       or ((leg -> 'line') is null and (offer -> 'openLine') is not null) then
         return jsonb_build_object('error', 'The lines have changed. Check the new price.');
       end if;
       m := offer ->> 'market';
@@ -745,8 +1025,10 @@ begin
     if now() >= cutoff or board.stamp <> book_stamp() then
       return jsonb_build_object('error', 'Betting is closed.');
     end if;
-    select e into offer from jsonb_array_elements(board.lines) e where e ->> 'key' = payload ->> 'key';
-    if offer is null or (offer ->> 'price')::numeric is distinct from (payload ->> 'price')::numeric then
+    select e into offer from jsonb_array_elements(book_live_lines(board.lines, board.week)) e where e ->> 'key' = payload ->> 'key';
+    if offer is null or (offer ->> 'price')::numeric is distinct from (payload ->> 'price')::numeric
+       or ((payload -> 'line') is not null and (payload ->> 'line')::numeric is distinct from (offer ->> 'line')::numeric)
+       or ((payload -> 'line') is null and (offer -> 'openLine') is not null) then
       return jsonb_build_object('error', 'The lines have changed. Check the new price.');
     end if;
     m := offer ->> 'market';
@@ -814,14 +1096,18 @@ revoke execute on function
   public.book_return(int, int), public.book_ledger(), public.book_bet_json(public.book_bets, text, numeric),
   public.book_post(int, int, numeric, jsonb), public.book_new_session(text), public.book_api(text, jsonb),
   public.book_game_result(text, text, text, numeric), public.book_decimal(int), public.book_parlay_price(int[]),
-  public.book_settle_price(public.book_bets)
+  public.book_settle_price(public.book_bets), public.book_live_lines(jsonb, int),
+  public.book_log_odds(bigint, text), public.book_log_board(), public.book_log_bet()
 from public, anon, authenticated;
 
 grant execute on function public.book_api(text, jsonb) to service_role;
+grant select, insert on public.book_odds_log to service_role;
+grant usage on all sequences in schema public to service_role;
 grant execute on function
   public.book_stamp(), public.book_next_week(), public.book_standings(), public.book_result(public.book_bets),
   public.book_return(int, int), public.book_ledger(), public.book_bet_json(public.book_bets, text, numeric),
   public.book_post(int, int, numeric, jsonb), public.book_new_session(text),
   public.book_game_result(text, text, text, numeric), public.book_decimal(int), public.book_parlay_price(int[]),
-  public.book_settle_price(public.book_bets)
+  public.book_settle_price(public.book_bets), public.book_live_lines(jsonb, int),
+  public.book_log_odds(bigint, text), public.book_log_board(), public.book_log_bet()
 to service_role;

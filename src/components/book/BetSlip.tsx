@@ -2,18 +2,21 @@
 
 import { useState } from 'react';
 import { alreadyStaked, describeBet, stakeCap, winReturn, type BoardLine, type BookState } from '../../lib/book';
-import { formatPrice } from '../../lib/odds';
+import { formatLine, formatPrice } from '../../lib/odds';
 import type { Game, TeamInfo } from '../../lib/types';
 import type { TeamLookup } from '../ui';
 import { SignIn, type Act } from './Account';
 import { bucks } from './parts';
 
-const QUICK = [10, 25, 50, 100];
+const QUICK = [25, 50, 100];
 
 /** One bet at a time: choose a stake, see the return, place it. */
 export function BetSlip({
   line,
   seenPrice,
+  seenLine,
+  guest = false,
+  onSignIn,
   week,
   games,
   teams,
@@ -27,6 +30,10 @@ export function BetSlip({
   line: BoardLine;
   /** The price when it was tapped, to flag a change. */
   seenPrice: number;
+  seenLine: number | null;
+  /** Someone outside the league: everything works but placing the bet. */
+  guest?: boolean;
+  onSignIn?: () => void;
   week: number;
   games: readonly Game[];
   teams: TeamLookup;
@@ -50,10 +57,14 @@ export function BetSlip({
 
   const place = async (event: { preventDefault: () => void }) => {
     event.preventDefault();
+    if (guest) {
+      onSignIn?.();
+      return;
+    }
     if (!valid || busy || !state.board) return;
     setBusy(true);
     setError('');
-    const reply = await act('bet', { boardId: state.board.id, key: line.key, stake, price: line.price });
+    const reply = await act('bet', { boardId: state.board.id, key: line.key, stake, price: line.price, line: line.line });
     setBusy(false);
     if (reply.error) setError(reply.error);
     else onPlaced();
@@ -76,15 +87,17 @@ export function BetSlip({
             ✕
           </button>
         </div>
-        {line.price !== seenPrice && (
+        {(line.price !== seenPrice || line.line !== seenLine) && (
           <p role="status" className="mt-2 text-sm font-semibold text-bye">
-            The price changed from {formatPrice(seenPrice)}.
+            {line.line !== seenLine
+              ? `The number moved from ${seenLine === null ? '' : formatLine(seenLine)} to ${formatLine(line.line ?? 0)}.`
+              : `The price changed from ${formatPrice(seenPrice)}.`}
           </p>
         )}
 
         {blocked ? (
           <p className="mt-3 text-sm font-semibold text-bad">{blocked}</p>
-        ) : !me ? (
+        ) : !me && !guest ? (
           <div className="mt-3 border-t border-line pt-3">
             <SignIn teams={teamList} claimed={state.claimed} act={act} />
           </div>
@@ -110,12 +123,14 @@ export function BetSlip({
                 />
               </label>
               <div className="flex flex-1 gap-1">
-                {QUICK.filter((q) => q < most).map((q) => (
+                {QUICK.map((q) => (
                   <button
                     key={q}
                     type="button"
-                    onClick={() => setText(String(q))}
-                    className="min-h-11 flex-1 rounded-lg bg-raised text-sm font-semibold"
+                    aria-label={`Add $${q}`}
+                    disabled={stake >= most}
+                    onClick={() => setText(String(Math.min(most, (Number.isFinite(stake) ? stake : 0) + q)))}
+                    className="min-h-11 flex-1 rounded-lg bg-raised text-sm font-semibold disabled:opacity-40"
                   >
                     {q}
                   </button>
@@ -150,12 +165,14 @@ export function BetSlip({
             )}
             <button
               type="submit"
-              disabled={!valid || busy}
+              disabled={!guest && (!valid || busy)}
               className="min-h-11 w-full rounded-lg bg-accent text-sm font-extrabold text-page disabled:opacity-40"
             >
-              {busy ? 'Placing…' : valid ? `Place $${stake} bet` : 'Place bet'}
+              {guest ? 'Sign in with a team PIN to bet' : busy ? 'Placing…' : valid ? `Place $${stake} bet` : 'Place bet'}
             </button>
-            <p className="text-center text-xs text-muted">Bets are final once placed.</p>
+            <p className="text-center text-xs text-muted">
+              {guest ? 'Guests can build slips but not place them.' : 'Bets are final once placed.'}
+            </p>
           </form>
         )}
       </div>

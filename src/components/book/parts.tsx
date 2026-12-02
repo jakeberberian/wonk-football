@@ -57,6 +57,13 @@ export function PriceButton({
   }
   const selected = counter.selected(line.key);
   const blocked = counter.open && counter.blocked(line) !== null;
+  const lineMoved = line.openLine !== undefined && line.openLine !== line.line;
+  const moved = lineMoved || (line.open !== undefined && line.open !== line.price);
+  const was = lineMoved
+    ? line.market === 'total'
+      ? String(line.openLine)
+      : formatLine(line.openLine as number)
+    : formatPrice(line.open as number);
   const tone = !counter.open
     ? 'bg-card text-muted'
     : blocked
@@ -69,13 +76,18 @@ export function PriceButton({
       type="button"
       data-price={line.key}
       aria-pressed={selected}
-      aria-label={`${describe} ${label ?? ''} ${formatPrice(line.price)}${blocked ? ', not allowed for you' : ''}`}
+      aria-label={`${describe} ${label ?? ''} ${formatPrice(line.price)}${moved ? `, moved from ${was}` : ''}${blocked ? ', not allowed for you' : ''}`}
       disabled={!counter.open}
       onClick={() => counter.pick(line)}
       className={`flex min-h-12 w-full flex-col items-center justify-center rounded-lg px-1 leading-tight ${tone}`}
     >
       {label && <span className={`text-xs ${selected ? 'font-semibold' : 'text-muted'}`}>{label}</span>}
       <span className="text-sm font-bold tabular-nums">{formatPrice(line.price)}</span>
+      {moved && (
+        <span data-moved={line.key} className={`text-[10px] tabular-nums ${selected ? '' : 'text-muted'}`}>
+          was {was}
+        </span>
+      )}
     </button>
   );
 }

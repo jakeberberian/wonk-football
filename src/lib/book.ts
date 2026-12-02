@@ -105,6 +105,9 @@ export interface BoardLine {
   line: number | null;
   /** American odds, house edge included. */
   price: number;
+  /** The posted price and number, present only once the betting has moved them. */
+  open?: number;
+  openLine?: number;
 }
 
 export type BetResult = 'open' | 'won' | 'lost' | 'void';
@@ -191,6 +194,170 @@ export interface AdminPerson {
   devices: number;
   locked: boolean;
   bets: number;
+}
+
+/** Open single bets on one pick, summed. Never says who bet. */
+export interface ExposurePick {
+  week: number;
+  market: Market;
+  gameId: string | null;
+  line: number | null;
+  pick: string;
+  bets: number;
+  stake: number;
+  /** Paid out, stake included, if this pick wins. */
+  returns: number;
+  /** Who has money on it, oldest bet first. */
+  who: Array<{ teamId: string; stake: number; price: number; decimal: number; line: number | null; at: string }>;
+}
+
+export interface ExposureParlays {
+  bets: number;
+  stake: number;
+  /** Paid out, stake included, if every parlay hits. */
+  returns: number;
+  who: Array<{ teamId: string; stake: number; price: number; decimal: number; legs: number; at: string }>;
+}
+
+/** One change to a price or number, as logged. */
+export interface OddsLogRow {
+  id: number;
+  at: string;
+  week: number;
+  key: string;
+  market: Market;
+  gameId: string | null;
+  pick: string;
+  line: number | null;
+  price: number;
+  decimal: number;
+  postedLine: number | null;
+  postedPrice: number;
+  postedDecimal: number;
+  reason: 'bet' | 'parlay' | 'void' | 'posted';
+}
+
+/** One row of the BetFact view, as the commissioner downloads it. */
+export interface BetFactRow {
+  bet_id: number;
+  placed_at: string;
+  week: number;
+  team_id: string;
+  manager: string;
+  team_name: string;
+  market: Market | 'parlay';
+  is_parlay: boolean;
+  legs: number | null;
+  game_id: string | null;
+  matchup: string | null;
+  pick: string;
+  line: number | null;
+  price: number;
+  decimal_price: number;
+  implied_chance: number;
+  posted_price: number | null;
+  posted_line: number | null;
+  stake: number;
+  to_win: number;
+  returns: number;
+  result: BetResult;
+  paid: number | null;
+  net: number | null;
+  voided: boolean;
+}
+
+const csvCell = (value: unknown): string => {
+  const text = value === null || value === undefined ? '' : String(value);
+  return /[",\n]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
+};
+
+/** The rows as a CSV file's text, columns in the view's order. */
+export function betFactCsv(rows: readonly BetFactRow[]): string {
+  if (!rows.length) return '';
+  const columns = Object.keys(rows[0]) as Array<keyof BetFactRow>;
+  return [columns.join(','), ...rows.map((r) => columns.map((c) => csvCell(r[c])).join(','))].join('\n') + '\n';
+}
+
+/** Chance a price implies, vig included. */
+const impliedChance = (price: number): number => (price < 0 ? -price / (100 - price) : 100 / (price + 100));
+/** How much one point of spread or total is worth in chance. Matches book.sql. */
+export const POINT_VALUE = 0.012;
+
+export interface SharpRow {
+  teamId: string;
+  bets: number;
+  stake: number;
+  /** Average closing line value in points of chance, weighted by stake. Positive beat the market. */
+  clv: number;
+}
+
+/**
+ * Who is beating the current price. A bet's closing line value is how much
+ * shorter, or how many points better, the market is now than when it was taken.
+ * Bettors who keep getting it are the ones to listen to.
+ */
+export function sharpness(picks: readonly ExposurePick[], board: readonly BoardLine[]): SharpRow[] {
+  const live = new Map(board.map((l) => [l.key, l]));
+  const rows = new Map<string, { bets: number; stake: number; weighted: number }>();
+  for (const p of picks) {
+    const now = live.get(lineKey(p.market, p.gameId, p.pick));
+    if (!now) continue;
+    for (const w of p.who) {
+      let points = 0;
+      if (w.line !== null && now.line !== null) {
+        if (p.market === 'spread' || (p.market === 'total' && p.pick === 'under')) points = w.line - now.line;
+        else if (p.market === 'total') points = now.line - w.line;
+      }
+      const value = impliedChance(now.price) - impliedChance(w.price) + points * POINT_VALUE;
+      const row = rows.get(w.teamId) ?? { bets: 0, stake: 0, weighted: 0 };
+      row.bets += 1;
+      row.stake += w.stake;
+      row.weighted += value * w.stake;
+      rows.set(w.teamId, row);
+    }
+  }
+  return [...rows.entries()]
+    .map(([teamId, r]) => ({ teamId, bets: r.bets, stake: r.stake, clv: (r.weighted / r.stake) * 100 }))
+    .sort((a, b) => b.clv - a.clv);
+}
+
+/** One line to price against: every pick on a game or market that settles together. */
+export interface ExposureGroup {
+  key: string;
+  week: number;
+  market: Market;
+  gameId: string | null;
+  line: number | null;
+  picks: ExposurePick[];
+  handle: number;
+  /** The book's result if this pick wins, and the rest lose. Negative is a loss. */
+  results: Array<{ pick: string; net: number }>;
+  /** The worst of those, never above zero. */
+  worst: number;
+}
+
+/**
+ * Groups open bets that settle against each other. For each pick, the book keeps
+ * every stake in the group and pays what that pick's bets return. A group where
+ * nothing is owed can still lose nothing, so the worst case stops at zero.
+ */
+export function groupExposure(picks: readonly ExposurePick[]): ExposureGroup[] {
+  const groups = new Map<string, ExposureGroup>();
+  for (const p of picks) {
+    const key = `${p.week}|${p.market}|${p.gameId ?? ''}|${p.line ?? ''}`;
+    let g = groups.get(key);
+    if (!g) {
+      g = { key, week: p.week, market: p.market, gameId: p.gameId, line: p.line, picks: [], handle: 0, results: [], worst: 0 };
+      groups.set(key, g);
+    }
+    g.picks.push(p);
+    g.handle += p.stake;
+  }
+  for (const g of groups.values()) {
+    g.results = g.picks.map((p) => ({ pick: p.pick, net: Math.round((g.handle - p.returns) * 100) / 100 }));
+    g.worst = Math.min(0, ...g.results.map((r) => r.net));
+  }
+  return [...groups.values()].sort((a, b) => a.worst - b.worst || b.handle - a.handle);
 }
 
 export const lineKey = (market: Market, gameId: string | null, pick: string): string =>

@@ -1,7 +1,7 @@
 'use client';
 
 import { Fragment, useEffect, useState, type ReactNode } from 'react';
-import { formatChance, formatPoints, formatRecord, ordinal } from '../lib/format';
+import { formatChance, formatPath, formatPoints, formatRecord, ordinal } from '../lib/format';
 import { STARTERS } from '../lib/rules';
 import type { StandingRow } from '../lib/scenario';
 import type { GameModel, Picks, TeamRecord } from '../lib/simulator';
@@ -99,6 +99,13 @@ export function PickGames({
   const open = games.filter((g) => g.status !== 'final');
   const picked = open.filter((g) => picks[g.id]).length;
   const weeks = [...new Set(games.map((g) => g.week))];
+  // Every pick has to land, so the path is as likely as the product of its picks.
+  const pathChance = open.reduce((p, g) => {
+    const side = picks[g.id];
+    if (!side) return p;
+    const a = models[g.id].modelProbA;
+    return p * (side === 'A' ? a : 1 - a);
+  }, 1);
   const [standingsVisible, setStandingsVisible] = useState(false);
 
   // The mobile summary bar gets out of the way once the table is on screen.
@@ -128,6 +135,12 @@ export function PickGames({
               {open.length ? `${picked} of ${open.length} picked` : 'Regular season is final'}
             </span>
           </div>
+          {picked > 0 && (
+            <p className="text-sm" data-path-chance aria-live="polite">
+              <b>{formatPath(pathChance)}</b>
+              <span className="text-muted"> chance {picked === 1 ? 'this pick lands' : `all ${picked} picks land`}</span>
+            </p>
+          )}
         </Section>
 
         {weeks.map((week) => (
@@ -177,11 +190,13 @@ export function PickGames({
                   <span className="text-muted">
                     {ordinal(myRow.rank)} · {formatRecord(myRow.wins, myRow.losses, myRow.ties)}{' '}
                     {myRow.status && <StatusPill status={myRow.status} />}
+                    {picked > 0 && <> · {formatPath(pathChance)} path</>}
                   </span>
                 </>
               ) : (
                 <b>
                   {picked} of {open.length} picked
+                  {picked > 0 && <span className="font-normal text-muted"> · {formatPath(pathChance)}</span>}
                 </b>
               )}
             </div>

@@ -6,7 +6,7 @@ import { blockedReason, buildBoard, type BoardLine } from '../lib/book';
 import { PARLAY } from '../lib/odds';
 import type { GameModel, SimulationResult, TeamRecord } from '../lib/simulator';
 import type { Game, TeamInfo } from '../lib/types';
-import { AdminButton, CommissionerTools, needsLines, SignIn, Wallet } from './book/Account';
+import { AdminButton, CommissionerTools, needsLines, SignIn, Wallet, type Act } from './book/Account';
 import { BetSlip } from './book/BetSlip';
 import { FuturesBoard, GameLinesBoard, PropsBoard } from './book/Markets';
 import { easternTime, type Counter } from './book/parts';
@@ -28,6 +28,10 @@ export function Sportsbook({
   teamList,
   myTeamId,
   book,
+  guest,
+  onGuest,
+  onSignedIn,
+  onChangeTeam,
   onToast,
 }: {
   /** Every game of the season, finals included. */
@@ -41,15 +45,20 @@ export function Sportsbook({
   teamList: readonly TeamInfo[];
   myTeamId: string | null;
   book: ReturnType<typeof useBook>;
+  /** Looking at the lines without a team or PIN. */
+  guest: boolean;
+  onGuest: () => void;
+  onSignedIn: (teamId: string) => void;
+  onChangeTeam: () => void;
   onToast: (message: string) => void;
 }) {
   const { state, status, act, signOut } = book;
-  const [view, setView] = useState<View>('games');
-  const [slip, setSlip] = useState<{ key: string; boardId: number; price: number } | null>(null);
+  const [chosenView, setView] = useState<View>('games');
+  const [slip, setSlip] = useState<{ key: string; boardId: number; price: number; line: number | null } | null>(null);
   const [signingIn, setSigningIn] = useState(false);
   const [adminOpen, setAdminOpen] = useState(false);
   const [parlaying, setParlaying] = useState(false);
-  const [legs, setLegs] = useState<Array<{ key: string; price: number }>>([]);
+  const [legs, setLegs] = useState<Array<{ key: string; price: number; line: number | null }>>([]);
 
   // The week this page would price, from its own copy of the scores.
   const localWeek = useMemo(() => {
@@ -68,6 +77,9 @@ export function Sportsbook({
   const week = posted ? posted.week : preview ? localWeek : (state?.nextWeek ?? null);
   const settings = state?.settings ?? PREVIEW_SETTINGS;
   const me = state?.me?.teamId ?? null;
+  const looking = guest && state !== null && !state.me;
+  // A guest has no bets to show.
+  const view: View = looking && chosenView === 'mine' ? 'games' : chosenView;
   const weekGames = useMemo(() => games.filter((g) => g.week === week), [games, week]);
 
   const blocked = (line: BoardLine) => (me && week !== null ? blockedReason(line, me, week, games) : null);
@@ -77,12 +89,12 @@ export function Sportsbook({
   const parlayLegs = posted?.open
     ? legs.flatMap((leg) => {
         const line = posted.lines.find((l) => l.key === leg.key);
-        return line ? [{ line, seenPrice: leg.price }] : [];
+        return line ? [{ line, seenPrice: leg.price, seenLine: leg.line }] : [];
       })
     : [];
 
   const toggleLeg = (line: BoardLine) => {
-    const kept = parlayLegs.map((leg) => ({ key: leg.line.key, price: leg.seenPrice }));
+    const kept = parlayLegs.map((leg) => ({ key: leg.line.key, price: leg.seenPrice, line: leg.seenLine }));
     if (kept.some((leg) => leg.key === line.key)) {
       setLegs(kept.filter((leg) => leg.key !== line.key));
       return;
@@ -98,7 +110,7 @@ export function Sportsbook({
       onToast(`Parlays stop at ${PARLAY.maxLegs} legs. Remove one first.`);
       return;
     }
-    setLegs([...others, { key: line.key, price: line.price }]);
+    setLegs([...others, { key: line.key, price: line.price, line: line.line }]);
   };
 
   const counter: Counter = {
@@ -109,10 +121,15 @@ export function Sportsbook({
       if (building) toggleLeg(line);
       else {
         setSlip((current) =>
-          current?.key === line.key || !posted ? null : { key: line.key, boardId: posted.id, price: line.price },
+          current?.key === line.key || !posted ? null : { key: line.key, boardId: posted.id, price: line.price, line: line.line },
         );
       }
     },
+  };
+  /** A guest who wants to place the bet: open the sign in card at the top. */
+  const startSignIn = () => {
+    setSigningIn(true);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
   };
   const slipLine = !building && slip && posted?.open ? posted.lines.find((l) => l.key === slip.key) : undefined;
   const showParlaySlip = building && parlayLegs.length > 0;
@@ -167,15 +184,40 @@ export function Sportsbook({
     );
   };
 
+  const gateAct: Act = async (action, payload) => {
+    const reply = await act(action, payload);
+    if (!reply.error && (action === 'claim' || action === 'login') && typeof payload?.teamId === 'string') {
+      onSignedIn(payload.teamId);
+    }
+    return reply;
+  };
+
   // The lines are for people who have signed in with their PIN.
-  if (state && !state.me) {
+  if (state && !state.me && !guest) {
     return (
       <div className="mx-auto max-w-2xl space-y-4" data-book-gate>
         <Section>
-          <Heading title="Wonk Sportsbook" hint="Play money only. Sign in with your name and a 4-digit PIN to see the lines." />
+          <Heading title="Wonk Sportsbook" hint="Play money only. Sign in with your PIN, or look as a guest." />
           <div className="rounded-xl bg-card p-3">
-            <SignIn teams={teamList} claimed={state.claimed} act={act} />
+            {myTeamId ? (
+              <SignIn teams={teamList} claimed={state.claimed} act={gateAct} fixedTeam={myTeamId} onChangeTeam={onChangeTeam} />
+            ) : (
+              <div className="space-y-3">
+                <p className="text-sm">Choose your team first, then enter your PIN.</p>
+                <button type="button" onClick={onChangeTeam} className="min-h-11 w-full rounded-lg bg-accent px-4 text-sm font-extrabold text-page">
+                  Choose your team
+                </button>
+              </div>
+            )}
           </div>
+          <button
+            type="button"
+            data-guest-enter
+            onClick={onGuest}
+            className="mt-3 min-h-11 w-full rounded-lg bg-raised px-4 text-sm font-semibold"
+          >
+            Not in the league? Look as a guest
+          </button>
         </Section>
       </div>
     );
@@ -198,7 +240,8 @@ export function Sportsbook({
             state={state}
             teams={teams}
             teamList={teamList}
-            act={act}
+            act={looking ? gateAct : act}
+            guest={looking}
             signOut={() => {
               setSlip(null);
               setLegs([]);
@@ -212,7 +255,7 @@ export function Sportsbook({
       </Section>
 
       {state?.me?.commissioner && adminOpen && (
-        <CommissionerTools state={state} teams={teams} act={act} onPost={post} canPrice={localBoard !== null} />
+        <CommissionerTools state={state} teams={teams} games={games} act={act} onPost={post} canPrice={localBoard !== null} />
       )}
 
       {status === 'error' && (
@@ -252,7 +295,7 @@ export function Sportsbook({
           { value: 'games', label: 'Games' },
           { value: 'props', label: 'Props' },
           { value: 'futures', label: 'Futures' },
-          { value: 'mine', label: 'My Bets' },
+          ...(looking ? [] : [{ value: 'mine' as const, label: 'My Bets' }]),
           { value: 'leaders', label: 'Leaders' },
         ]}
       />
@@ -315,6 +358,8 @@ export function Sportsbook({
       {showParlaySlip && state && posted && week !== null && (
         <ParlaySlip
           legs={parlayLegs}
+          guest={looking}
+          onSignIn={startSignIn}
           week={posted.week}
           games={games}
           teams={teams}
@@ -322,8 +367,8 @@ export function Sportsbook({
           state={state}
           blocked={parlayLegs.map((leg) => blocked(leg.line)).find((reason) => reason !== null) ?? null}
           act={act}
-          onRemove={(key) => setLegs(parlayLegs.filter((l) => l.line.key !== key).map((l) => ({ key: l.line.key, price: l.seenPrice })))}
-          onAccept={() => setLegs(parlayLegs.map((l) => ({ key: l.line.key, price: l.line.price })))}
+          onRemove={(key) => setLegs(parlayLegs.filter((l) => l.line.key !== key).map((l) => ({ key: l.line.key, price: l.seenPrice, line: l.seenLine })))}
+          onAccept={() => setLegs(parlayLegs.map((l) => ({ key: l.line.key, price: l.line.price, line: l.line.line })))}
           onClear={() => setLegs([])}
           onPlaced={() => {
             setLegs([]);
@@ -337,6 +382,9 @@ export function Sportsbook({
           key={slipLine.key}
           line={slipLine}
           seenPrice={slip.price}
+          seenLine={slip.line}
+          guest={looking}
+          onSignIn={startSignIn}
           week={posted.week}
           games={games}
           teams={teams}

@@ -12,6 +12,7 @@ export const metadata: Metadata = {
   robots: { index: false, follow: false },
   openGraph: { title, description, type: 'website' },
   twitter: { card: 'summary', title, description },
+  appleWebApp: { capable: true, title: 'Wonk', statusBarStyle: 'black-translucent' },
 };
 
 export const viewport: Viewport = { themeColor: '#0e1219', colorScheme: 'dark' };

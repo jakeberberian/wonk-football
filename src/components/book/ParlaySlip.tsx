@@ -8,11 +8,13 @@ import type { TeamLookup } from '../ui';
 import { SignIn, type Act } from './Account';
 import { bucks } from './parts';
 
-const QUICK = [10, 25, 50];
+const QUICK = [25, 50, 100];
 
 /** Two or three game lines on one ticket. The database prices and checks it again. */
 export function ParlaySlip({
   legs,
+  guest = false,
+  onSignIn,
   week,
   games,
   teams,
@@ -25,7 +27,10 @@ export function ParlaySlip({
   onClear,
   onPlaced,
 }: {
-  legs: ReadonlyArray<{ line: BoardLine; seenPrice: number }>;
+  legs: ReadonlyArray<{ line: BoardLine; seenPrice: number; seenLine: number | null }>;
+  /** Someone outside the league: everything works but placing the parlay. */
+  guest?: boolean;
+  onSignIn?: () => void;
   week: number;
   games: readonly Game[];
   teams: TeamLookup;
@@ -46,7 +51,7 @@ export function ParlaySlip({
   const me = state.me;
   const enough = legs.length >= PARLAY.minLegs;
   const price = enough ? parlayPrice(legs.map((l) => l.line.price)) : null;
-  const moved = legs.some((l) => l.line.price !== l.seenPrice);
+  const moved = legs.some((l) => l.line.price !== l.seenPrice || l.line.line !== l.seenLine);
   const room = me ? parlayRoom(me.bets, week, state.settings) : state.settings.maxParlayStake;
   const most = me ? Math.floor(Math.min(room, me.available)) : room;
   const stake = Number(text);
@@ -54,12 +59,16 @@ export function ParlaySlip({
 
   const place = async (event: { preventDefault: () => void }) => {
     event.preventDefault();
+    if (guest) {
+      onSignIn?.();
+      return;
+    }
     if (!valid || busy || price === null || !state.board) return;
     setBusy(true);
     setError('');
     const reply = await act('parlay', {
       boardId: state.board.id,
-      legs: legs.map((l) => ({ key: l.line.key, price: l.line.price })),
+      legs: legs.map((l) => ({ key: l.line.key, price: l.line.price, line: l.line.line })),
       stake,
       price,
     });
@@ -112,14 +121,14 @@ export function ParlaySlip({
           </p>
         ) : blocked ? (
           <p className="mt-2 text-sm font-semibold text-bad">{blocked}</p>
-        ) : !me ? (
+        ) : !me && !guest ? (
           <div className="mt-3 border-t border-line pt-3">
             <SignIn teams={teamList} claimed={state.claimed} act={act} />
           </div>
         ) : moved ? (
           <div className="mt-2 space-y-2">
             <p role="status" className="text-sm font-semibold text-bye">
-              A price changed since you picked it.
+              A price or number changed since you picked it.
             </p>
             <button type="button" onClick={onAccept} className="min-h-11 w-full rounded-lg bg-raised text-sm font-bold">
               Use the new prices
@@ -149,12 +158,14 @@ export function ParlaySlip({
                 />
               </label>
               <div className="flex flex-1 gap-1">
-                {QUICK.filter((q) => q < most).map((q) => (
+                {QUICK.map((q) => (
                   <button
                     key={q}
                     type="button"
-                    onClick={() => setText(String(q))}
-                    className="min-h-11 flex-1 rounded-lg bg-raised text-sm font-semibold"
+                    aria-label={`Add $${q}`}
+                    disabled={stake >= most}
+                    onClick={() => setText(String(Math.min(most, (Number.isFinite(stake) ? stake : 0) + q)))}
+                    className="min-h-11 flex-1 rounded-lg bg-raised text-sm font-semibold disabled:opacity-40"
                   >
                     {q}
                   </button>
@@ -189,11 +200,18 @@ export function ParlaySlip({
             )}
             <button
               type="submit"
-              disabled={!valid || busy}
+              disabled={!guest && (!valid || busy)}
               className="min-h-11 w-full rounded-lg bg-accent text-sm font-extrabold text-page disabled:opacity-40"
             >
-              {busy ? 'Placing…' : valid ? `Place $${stake} parlay` : 'Place parlay'}
+              {guest
+                ? 'Sign in with a team PIN to bet'
+                : busy
+                  ? 'Placing…'
+                  : valid
+                    ? `Place $${stake} parlay`
+                    : 'Place parlay'}
             </button>
+            {guest && <p className="text-center text-xs text-muted">Guests can build parlays but not place them.</p>}
           </form>
         )}
       </div>

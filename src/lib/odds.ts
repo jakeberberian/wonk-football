@@ -100,6 +100,9 @@ export const PARLAY = { minLegs: 2, maxLegs: 3, payout: { 2: 0.75, 3: 0.55 } } a
 /** What $1 returns at a price, stake included. */
 export const decimalOdds = (price: number): number => (price > 0 ? 1 + price / 100 : 1 + 100 / -price);
 
+/** Decimal odds as shown to people: what $1 returns, stake included. */
+export const formatDecimal = (price: number): string => decimalOdds(price).toFixed(2);
+
 /**
  * The price of a parlay, or null if it isn't allowed: the wrong number of legs,
  * or a combination that would pay no more than its best leg on its own.

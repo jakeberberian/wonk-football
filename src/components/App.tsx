@@ -19,6 +19,8 @@ import {
 } from '../lib/simulator';
 import type { LeagueData, Side } from '../lib/types';
 import { AccountPanel, HeaderAccount } from './book/Account';
+import { InstallPrompt } from './InstallPrompt';
+import { TeamPrompt } from './TeamPrompt';
 import { Brackets } from './Brackets';
 import { League } from './League';
 import { MyPath } from './MyPath';
@@ -37,6 +39,7 @@ const TABS = [
 ] as const satisfies ReadonlyArray<{ id: TabId; label: string }>;
 
 const TEAM_KEY = 'wonk-my-team';
+const GUEST_KEY = 'wonk-guest';
 /** The picks this browser tab last wrote to the address, so a refresh stays quiet. */
 const OWN_PICKS_KEY = 'wonk-own-picks';
 const NO_PICKS: Picks = {};
@@ -67,6 +70,10 @@ export function App({ data, showOdds = false }: { data: LeagueData; showOdds?: b
   const tabs = TABS.filter((t) => t.id !== 'odds' || showOdds);
   const show = (change: Partial<ViewState>) => setView((prev) => ({ ...prev, ...change }));
   const [accountOpen, setAccountOpen] = useState(false);
+  const [teamRead, setTeamRead] = useState(false);
+  const [teamSkipped, setTeamSkipped] = useState(false);
+  /** Someone outside the league, looking at the lines. */
+  const [guest, setGuest] = useState(false);
   const book = useBook(showOdds && (tab === 'odds' || accountOpen));
   const [picks, setPicks] = useState<Picks>({});
   const [bracketPicks, setBracketPicks] = useState<BracketPicks>({});
@@ -173,9 +180,11 @@ export function App({ data, showOdds = false }: { data: LeagueData; showOdds?: b
     try {
       const saved = window.localStorage.getItem(TEAM_KEY);
       if (saved && teamIds.includes(saved)) setMyTeamId(saved);
+      else if (window.localStorage.getItem(GUEST_KEY) === '1') setGuest(true);
     } catch {
       // Storage can be blocked. The team just isn't remembered.
     }
+    setTeamRead(true);
     const encoded = new URLSearchParams(window.location.search).get(STATE_PARAM);
     if (encoded) {
       const decoded = decodeScenario(encoded, season.open, data.teams);
@@ -236,6 +245,14 @@ export function App({ data, showOdds = false }: { data: LeagueData; showOdds?: b
 
   useEffect(() => () => window.clearTimeout(toastTimer.current), []);
 
+  // A Sportsbook session from an earlier visit says whose device this is.
+  const signedInTeam = book.state?.me?.teamId ?? null;
+  useEffect(() => {
+    if (teamRead && signedInTeam && !myTeamId) rememberTeam(signedInTeam);
+    // rememberTeam only sets state and storage.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [teamRead, signedInTeam, myTeamId]);
+
   const go = (next: TabId) => {
     const screen: ViewState = { ...view, tab: next };
     window.history.pushState(
@@ -257,9 +274,32 @@ export function App({ data, showOdds = false }: { data: LeagueData; showOdds?: b
     }
   };
 
+  const chooseGuest = () => {
+    setGuest(true);
+    setTeamSkipped(true);
+    try {
+      window.localStorage.setItem(GUEST_KEY, '1');
+    } catch {
+      // Not remembered, which is fine.
+    }
+    if (showOdds) go('odds');
+  };
+
+  const leaveGuest = () => {
+    setGuest(false);
+    try {
+      window.localStorage.removeItem(GUEST_KEY);
+    } catch {
+      // Not remembered, which is fine.
+    }
+  };
+
   const chooseTeam = (id: string) => {
+    leaveGuest();
     setMyTeamId(id);
     show({ pathTeam: id });
+    // The Sportsbook name follows the team, so a different team means a new sign in.
+    if (book.state?.me && book.state.me.teamId !== id) void book.signOut();
     try {
       window.localStorage.setItem(TEAM_KEY, id);
     } catch {
@@ -328,8 +368,8 @@ export function App({ data, showOdds = false }: { data: LeagueData; showOdds?: b
             (active) =>
               `min-h-10 rounded-full px-4 text-sm font-semibold ${active ? 'bg-raised text-ink' : 'text-muted hover:text-ink'}`,
           )}
-          {showOdds && book.status !== 'unavailable' && (
-            <HeaderAccount state={book.state} teams={teams} open={accountOpen} onToggle={() => setAccountOpen(!accountOpen)} />
+          {teamRead && (
+            <HeaderAccount myTeamId={myTeamId} teams={teams} open={accountOpen} onToggle={() => setAccountOpen(!accountOpen)} />
           )}
           <button
             type="button"
@@ -344,15 +384,18 @@ export function App({ data, showOdds = false }: { data: LeagueData; showOdds?: b
             <AccountPanel
               state={book.state}
               unavailable={book.status === 'unavailable'}
+              showBook={showOdds}
+              myTeamId={myTeamId}
               teams={teams}
               teamList={managerList}
+              onChooseTeam={chooseTeam}
               act={book.act}
               signOut={() => {
                 setAccountOpen(false);
                 void book.signOut();
               }}
               onSignedIn={(id) => {
-                if (!myTeamId) rememberTeam(id);
+                if (id !== myTeamId) rememberTeam(id);
                 setAccountOpen(false);
                 go('odds');
               }}
@@ -370,6 +413,15 @@ export function App({ data, showOdds = false }: { data: LeagueData; showOdds?: b
           <p role="note" className="rounded-xl bg-bye-soft px-3 py-2 text-sm text-bye">
             Showing a made-up sample league.
           </p>
+        )}
+
+        {teamRead && !myTeamId && !teamSkipped && !guest && tab !== 'path' && (
+          <TeamPrompt
+            teamList={managerList}
+            onChoose={chooseTeam}
+            onSkip={() => setTeamSkipped(true)}
+            onGuest={showOdds ? chooseGuest : undefined}
+          />
         )}
 
         {tab === 'picks' && (
@@ -457,6 +509,13 @@ export function App({ data, showOdds = false }: { data: LeagueData; showOdds?: b
             teamList={managerList}
             myTeamId={myTeamId}
             book={book}
+            guest={guest}
+            onGuest={chooseGuest}
+            onSignedIn={(id) => {
+              leaveGuest();
+              if (id !== myTeamId) rememberTeam(id);
+            }}
+            onChangeTeam={() => setAccountOpen(true)}
             onToast={showToast}
           />
         )}
@@ -487,6 +546,8 @@ export function App({ data, showOdds = false }: { data: LeagueData; showOdds?: b
         (active) =>
           `h-14 border-t-2 text-xs font-bold ${active ? 'border-accent text-accent' : 'border-transparent text-muted'}`,
       )}
+
+      {teamRead && <InstallPrompt />}
 
       <div aria-live="polite" className="pointer-events-none fixed inset-x-0 top-3 z-50 flex justify-center px-3">
         {toast && (

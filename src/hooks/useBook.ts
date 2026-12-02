@@ -1,7 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useRef, useState } from 'react';
-import type { AdminPerson, BookState } from '../lib/book';
+import type { AdminPerson, BetFactRow, BookState, ExposureParlays, ExposurePick, OddsLogRow } from '../lib/book';
 
 const TOKEN_KEY = 'wonk-book-token';
 /** How often an open sportsbook checks for new lines and results. */
@@ -14,6 +14,10 @@ export interface Reply {
   signedOut?: boolean;
   unavailable?: boolean;
   people?: AdminPerson[];
+  lines?: ExposurePick[];
+  parlays?: ExposureParlays;
+  log?: OddsLogRow[];
+  bets?: BetFactRow[];
 }
 
 export type BookStatus = 'loading' | 'ready' | 'unavailable' | 'error';

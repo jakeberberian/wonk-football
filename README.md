@@ -101,7 +101,31 @@ Rules the database enforces:
 - $250 per game or champion pick, $100 on each other pick.
 - Parlays: 2 or 3 game lines from different matchups, $100 a week in total.
 - No betting against your own team (the other side or the under in your game, yourself to have the week's lowest score, finish last or lose the mile). Every other bet is open, including futures on this week's opponent.
-- Others see a week's bets after it closes.
+- Others see a week's bets after it closes. The commissioner sees them as they come in.
+
+Guests can look at the lines, build slips and parlays, and see the Leaders tab,
+but can't place a bet. Phones are shown how to add the site to the Home Screen
+once.
+
+Price movement (`book_live_lines` in `supabase/book.sql`) is worked out on every
+read from the money on each side, so it is current to the last bet:
+
+- Money on a two-way line moves the number first, in half points on spreads and
+  totals (up to 3), then the price covers the rest. About 6% of chance at $500
+  of net handle is the most it moves a two-way line. A one-way line (futures,
+  props) only gets shorter, up to 5% at $250.
+- A bet keeps the number and price it was placed at. Taking an old price or
+  number shows the "lines have changed" message.
+- Weekly lines start over each week. A future keeps its handle until it settles.
+- Tune it under `league_info` key `book`, field `move`: `capTwoWay`, `fullTwoWay`,
+  `capOneWay`, `fullOneWay`, `capPoints`, `pointValue`. Set the caps to 0 to
+  turn it off.
+- Every change is kept in `book_odds_log`.
+
+Commissioner only: Liabilities (worst case by line, who has the money, who is
+beating the market), Odds history and All bets, with a CSV download. The
+database has the same rows as `book_bet_fact` and `book_leg_fact`. Prices are
+kept as American and decimal.
 
 Pricing lives in `src/lib/odds.ts`:
 

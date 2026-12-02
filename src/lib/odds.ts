@@ -30,6 +30,8 @@ export const CURVES = {
 
 /** The longest price offered on anything. It also limits how much one hit can win. */
 export const LONGEST_PRICE = 2_500;
+/** Futures can go longer. A champion at 80-1 is a real price. Parlays still stop at LONGEST_PRICE. */
+export const LONGEST_FUTURE_PRICE = 5_000;
 /** The shortest price a favourite can be quoted at. */
 export const SHORTEST_PRICE = -10_000;
 /** If a side of a game is more likely than this after the edge, the winner market comes down. */
@@ -79,12 +81,17 @@ function roundPrice(value: number): number {
   return value > 0 ? Math.floor(steps + 1e-6) * step : -Math.ceil(steps - 1e-6) * step;
 }
 
+/** True when the price for this implied probability would be longer than `longest`. */
+export function pricesLongerThan(p: number, longest: number): boolean {
+  return p > 0 && p < 0.5 && roundPrice((100 * (1 - p)) / p) > longest;
+}
+
 /** American odds for an implied probability strictly between 0 and 1. */
-export function americanOdds(p: number): number {
-  if (p <= 0) return LONGEST_PRICE;
+export function americanOdds(p: number, longest = LONGEST_PRICE): number {
+  if (p <= 0) return longest;
   if (p >= 1) return SHORTEST_PRICE;
   const raw = p >= 0.5 ? (-100 * p) / (1 - p) : (100 * (1 - p)) / p;
-  const price = Math.min(LONGEST_PRICE, Math.max(SHORTEST_PRICE, roundPrice(raw)));
+  const price = Math.min(longest, Math.max(SHORTEST_PRICE, roundPrice(raw)));
   // -100 and +100 are the same bet. Books show +100.
   return price === -100 ? 100 : price;
 }

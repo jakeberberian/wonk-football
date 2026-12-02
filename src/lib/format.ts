@@ -15,14 +15,6 @@ export function formatChance(p: number): string {
   return `${Math.min(99, Math.max(1, Math.round(p * 100)))}%`;
 }
 
-/** How likely a whole run of picks is, as a percent, with the odds against it once it is long. */
-export function formatPath(p: number): string {
-  if (p >= 0.1) return `${Math.round(p * 100)}%`;
-  if (p >= 0.01) return `${(p * 100).toFixed(1)}%`;
-  if (p <= 0) return '0%';
-  return `1 in ${Math.round(1 / p).toLocaleString('en-US')}`;
-}
-
 export function formatRecord(wins: number, losses: number, ties = 0): string {
   return ties ? `${wins}-${losses}-${ties}` : `${wins}-${losses}`;
 }

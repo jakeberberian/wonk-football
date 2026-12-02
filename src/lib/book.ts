@@ -5,6 +5,9 @@
  */
 import {
   americanOdds,
+  LONGEST_FUTURE_PRICE,
+  LONGEST_PRICE,
+  pricesLongerThan,
   formatLine,
   futureImplied,
   gameImplied,
@@ -417,7 +420,8 @@ function makeLine(
   implied: number,
   line: number | null = null,
 ): BoardLine {
-  return { key: lineKey(market, gameId, pick), market, gameId, pick, line, price: americanOdds(implied) };
+  const longest = (FUTURE_MARKETS as readonly string[]).includes(market) ? LONGEST_FUTURE_PRICE : LONGEST_PRICE;
+  return { key: lineKey(market, gameId, pick), market, gameId, pick, line, price: americanOdds(implied, longest) };
 }
 
 export interface WeekOutlook {
@@ -623,13 +627,15 @@ export function buildBoard(
       if (p <= 0) continue;
       const implied = futureImplied(p);
       if (implied > (market === 'champion' ? MAX_IMPLIED : MAX_PROP_IMPLIED)) continue;
+      // Longer than the longest futures price is a result nobody should be quoted on.
+      if (pricesLongerThan(implied, LONGEST_FUTURE_PRICE)) continue;
       lines.push(makeLine(market, null, id, implied));
     }
   }
   if (!titleGameSet) {
     for (const final of season.finals.slice(0, MATCHUPS_OFFERED)) {
       const implied = futureImplied(final.p);
-      if (final.p >= 0.005 && implied <= MAX_PROP_IMPLIED) {
+      if (final.p >= 0.005 && implied <= MAX_PROP_IMPLIED && !pricesLongerThan(implied, LONGEST_FUTURE_PRICE)) {
         lines.push(makeLine('matchup', null, final.teamIds.join('|'), implied));
       }
     }

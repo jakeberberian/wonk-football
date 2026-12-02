@@ -457,12 +457,11 @@ export function App({ data, showOdds = false }: { data: LeagueData; showOdds?: b
             planRow={planRow}
             outlook={outlook}
             hasPicks={hasPicks}
-            onTryScenario={() => {
-              if (!analysis?.plan) return;
-              setPicks(analysis.plan.picks);
+            onTryScenario={(scenarioPicks) => {
+              setPicks(scenarioPicks);
               setBracketPicks({});
               go('picks');
-              showToast('Picks filled with your path');
+              showToast('Picks filled with that scenario');
               window.setTimeout(() => {
                 if (window.matchMedia('(max-width: 1023px)').matches) {
                   document.getElementById('standings')?.scrollIntoView();

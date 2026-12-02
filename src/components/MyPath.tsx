@@ -1,8 +1,9 @@
 import { formatOdds, formatPoints, formatRecord, formatWhole, ordinal } from '../lib/format';
 import { PAYOUTS, PLAYOFF_SPOTS, PUNISHMENT } from '../lib/rules';
 import type { PathAnalysis, PathBucket, StandingRow, Standings, TiebreakOutlook } from '../lib/scenario';
-import { rootingGuide, type ClinchInfo, type SimulationResult } from '../lib/simulator';
+import { rootingGuide, type ClinchInfo, type Picks, type SimulationResult } from '../lib/simulator';
 import type { Game, Side, TeamInfo } from '../lib/types';
+import { BracketList } from './BracketList';
 import { Heading, oddsTone, Section, TeamSelect, type TeamLookup } from './ui';
 
 const sideTeam = (game: Game, side: Side) => (side === 'A' ? game.teamAId : game.teamBId);
@@ -54,7 +55,7 @@ export function MyPath({
   planRow: StandingRow | undefined;
   outlook: TiebreakOutlook | null;
   hasPicks: boolean;
-  onTryScenario: () => void;
+  onTryScenario: (picks: Picks) => void;
   /** Copies a link that opens this team's path. */
   onCopyLink: () => void;
 }) {
@@ -221,7 +222,7 @@ export function MyPath({
               </p>
               <button
                 type="button"
-                onClick={onTryScenario}
+                onClick={() => onTryScenario(analysis.plan!.picks)}
                 className="mt-4 min-h-11 w-full rounded-full bg-accent px-4 text-sm font-bold text-page"
               >
                 See it in the standings
@@ -231,6 +232,10 @@ export function MyPath({
             <p className="text-sm">There’s no combination of results left that gets you in.</p>
           )}
         </Section>
+      )}
+
+      {analysis.total > 1 && !c.playoffClinched && !c.eliminated && !seasonOver && (
+        <BracketList analysis={analysis} teams={teams} games={games} teamId={teamId} onTry={onTryScenario} />
       )}
 
       {analysis.plan && analysis.mustHappen.length > 0 && !c.playoffClinched && !c.eliminated && (

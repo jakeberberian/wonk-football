@@ -189,7 +189,32 @@ export interface PathPlan {
   needsPoints: boolean;
 }
 
+/** One full set of results for the open games where the team is in or still has a shot. */
+export interface PathBracket {
+  /** Bit i is set when side B wins open game i. */
+  mask: number;
+  /** 'in' is in on record alone. 'points' comes down to Points For. */
+  verdict: 'in' | 'points';
+  /** How likely this exact set of results is. Only used to order the list. */
+  chance: number;
+  /** The team's final record in this bracket. */
+  wins: number;
+  losses: number;
+  /** For 'points': about how many points it must outscore the closest team it has to pass. 0 if already ahead. */
+  gap: number;
+}
+
 export interface PathAnalysis {
+  /** Open games in the order the bracket masks use. */
+  gameIds: string[];
+  /** Every way the open games can go. */
+  total: number;
+  /** Brackets that put the team in on record alone. */
+  inCount: number;
+  /** Brackets that leave the team in the hunt on Points For. */
+  pointsCount: number;
+  /** The brackets that count, most likely first. Capped so a long season stays quick. */
+  brackets: PathBracket[];
   ownGameIds: string[];
   /** Best own record first. */
   buckets: PathBucket[];
@@ -198,6 +223,12 @@ export interface PathAnalysis {
   /** The most likely set of results that puts the team in. null if none. */
   plan: PathPlan | null;
 }
+
+/** Chance of making up the points gap that counts as close enough to have a shot. */
+const CLOSE_ON_POINTS = 0.05;
+
+/** The list on My Path never needs more than this many rows. */
+const MAX_LISTED_BRACKETS = 10_000;
 
 export function analyzePaths(
   baseline: readonly BaselineTeam[],
@@ -246,6 +277,11 @@ export function analyzePaths(
   const ownOpen = open.filter((_, i) => aIdx[i] === me || bIdx[i] === me).length;
   const swing = DEFAULT_SETTINGS.sigmaBase * Math.sqrt(2 * Math.max(1, ownOpen));
   const leads: number[] = [];
+  const brackets: PathBracket[] = [];
+  let inCount = 0;
+  let pointsCount = 0;
+  const startWins = real[teamId].wins;
+  const startLosses = real[teamId].losses;
 
   // Bit i of the mask is set when side B wins open game i.
   for (let mask = 0; mask < 1 << k; mask++) {
@@ -290,12 +326,14 @@ export function analyzePaths(
     const verdict = possiblyAhead < PLAYOFF_SPOTS ? 2 : surelyAhead < PLAYOFF_SPOTS ? 1 : 0;
     verdicts[mask] = verdict;
     projectedIn[mask] = verdict > 0 && (verdict === 2 || projectedAhead < PLAYOFF_SPOTS) ? 1 : 0;
+    let gapNeeded = 0;
     if (verdict === 2) entry[mask] = 1;
     else if (verdict === 1) {
       // Points to make up: enough tied teams must be passed to get inside the top six.
       const toPass = projectedAhead - (PLAYOFF_SPOTS - 1);
       leads.sort((x, y) => x - y);
       const gap = toPass > 0 ? leads[Math.min(toPass, leads.length) - 1] ?? 0 : 0;
+      gapNeeded = gap;
       entry[mask] = toPass > 0 ? normalCdf(-gap / swing) : Math.max(0.5, normalCdf(-gap / swing));
     }
 
@@ -308,6 +346,22 @@ export function analyzePaths(
     if (verdict === 2) bucket.inCount++;
     else if (verdict === 1) bucket.pointsCount++;
     else bucket.outCount++;
+
+    // A tie on record only counts as a shot when the points gap is within reach.
+    const live = verdict === 2 || (verdict === 1 && entry[mask] >= CLOSE_ON_POINTS);
+    if (live) {
+      if (verdict === 2) inCount++;
+      else pointsCount++;
+      const won = [...results].filter((r) => r === 'W').length;
+      brackets.push({
+        mask,
+        verdict: verdict === 2 ? 'in' : 'points',
+        chance: p * entry[mask],
+        wins: startWins + won,
+        losses: startLosses + results.length - won,
+        gap: gapNeeded,
+      });
+    }
 
     if (verdict > 0) {
       alwaysA &= ~mask;
@@ -348,7 +402,15 @@ export function analyzePaths(
     plan = { picks, steps, needsPoints: verdicts[mask] === 1 };
   }
 
+  brackets.sort((x, y) => y.chance - x.chance || x.mask - y.mask);
+  if (brackets.length > MAX_LISTED_BRACKETS) brackets.length = MAX_LISTED_BRACKETS;
+
   return {
+    gameIds: open.map((g) => g.id),
+    total: 1 << k,
+    inCount,
+    pointsCount,
+    brackets,
     ownGameIds: ownGames.map((i) => open[i].id),
     buckets: [...buckets.values()].sort(
       (x, y) => y.results.split('W').length - x.results.split('W').length || y.results.localeCompare(x.results),

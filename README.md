@@ -122,6 +122,36 @@ read from the money on each side, so it is current to the last bet:
   turn it off.
 - Every change is kept in `book_odds_log`.
 
+Risk rules (`book_priced_lines`) sit on top of the movement and are checked
+again on every bet, so they hold even if two people bet at once:
+
+- Each pool of money (a game's moneyline, the champion market, a week's top
+  scorer) has a limit on what one outcome can cost the book: $1,000 on game
+  lines and the champion, $500 on everything else. Long shots get little room,
+  and a bet over the room left is refused with the amount that is left.
+- From half of the limit, the heavy side's price shortens on its own, up to 10%
+  of chance at the limit. At 90% of the limit the line goes down. It comes back
+  when bets come off, or when someone cashes out.
+- Heavy one-sided money in a few minutes ($300 net in 10) takes the whole pool
+  down until the window passes.
+- All open parlays together can cost up to $3,000 if they all hit.
+- The commissioner can take a pool down by hand, keep a line up past the
+  automatic rules, or turn the rules off, from the Liabilities menu.
+- Tune it under `league_info` key `book`, field `risk`: `maxLiability`,
+  `maxPropLiability`, `shortenFrom`, `maxShorten`, `dangerAt`, `velocityStake`,
+  `velocityMinutes`, `maxParlayLiability`, `hold`, `release`, `enabled`.
+
+Cash out sells an open game or weekly bet back before betting closes. The offer is
+the stake times how much likelier the bet is now than when it was taken (a spread
+or total moved in the bettor's favour counts too), less a margin that can't be set
+under 20%, and never more than 80% of what a win would return. It opens five
+minutes after a bet, is refused if the amount on screen has changed, works once
+per bet, and a cashed-out bet still counts toward its limit. Season-long bets can
+only be cashed out on lines the commissioner lists, to get out from under a price
+that has gone short. Everything is kept on the bet (`cashed_out`, `cashout_value`,
+`cashout_margin`) and in the odds log. Tune it under `league_info` key `book`,
+field `cashout`: `enabled`, `margin`, `minAgeMinutes`, `futures`.
+
 Commissioner only: Liabilities (worst case by line, who has the money, who is
 beating the market), Odds history and All bets, with a CSV download. The
 database has the same rows as `book_bet_fact` and `book_leg_fact`. Prices are

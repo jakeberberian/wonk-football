@@ -4,7 +4,10 @@ import { useCallback, useEffect, useState } from 'react';
 import type { Reply } from '../../hooks/useBook';
 import {
   describeBet,
+  GAME_MARKETS,
+  WEEK_MARKETS,
   groupExposure,
+  lineKey,
   sharpness,
   betFactCsv,
   type AdminPerson,
@@ -360,11 +363,17 @@ function Liabilities({
   games,
   act,
   board,
+  bought,
+  held,
 }: {
   teams: TeamLookup;
   games: readonly Game[];
   act: Act;
   board: readonly BoardLine[];
+  /** Season-long lines the book is buying back right now. */
+  bought: readonly string[];
+  /** Lines the commissioner has taken down. */
+  held: readonly string[];
 }) {
   const [data, setData] = useState<{ picks: ExposurePick[]; parlays: ExposureParlays } | null>(null);
   const [error, setError] = useState('');
@@ -384,6 +393,19 @@ function Liabilities({
     const timer = window.setInterval(() => void load(), 30_000);
     return () => window.clearInterval(timer);
   }, [load]);
+
+  const toggleBuyBack = async (key: string) => {
+    const next = bought.includes(key) ? bought.filter((k) => k !== key) : [...bought, key];
+    const reply = await act('cashoutset', { futures: next });
+    setError(reply.error ?? '');
+  };
+
+  // Take every line in a pool down, or put it back up.
+  const toggleHold = async (keys: string[], down: boolean) => {
+    const next = down ? [...new Set([...held, ...keys])] : held.filter((k) => !keys.includes(k));
+    const reply = await act('riskset', { hold: next });
+    setError(reply.error ?? '');
+  };
 
   if (error) return <p className="text-sm font-semibold text-bad">{error}</p>;
   if (!data) return <p className="text-sm text-muted">Loading…</p>;
@@ -438,6 +460,37 @@ function Liabilities({
                   <span className="block text-xs text-muted">{bucks(g.handle)} in</span>
                 </p>
               </div>
+              {(() => {
+                // A game's lines go down together; a season-long pick goes down on its own.
+                const poolKeys = board
+                  .filter((l) =>
+                    g.gameId
+                      ? l.market === g.market && l.gameId === g.gameId
+                      : l.market === g.market && g.picks.some((p) => p.pick === l.pick),
+                  )
+                  .map((l) => l.key);
+                const down = poolKeys.filter((k) => board.find((l) => l.key === k)?.suspended);
+                const manual = poolKeys.some((k) => held.includes(k));
+                return (
+                  <p className="mt-1 flex flex-wrap items-center gap-2 text-xs" data-risk={g.key}>
+                    {down.length > 0 && (
+                      <span className="font-bold text-bad" data-risk-down>
+                        {manual ? 'Held by you' : 'Down automatically'}
+                      </span>
+                    )}
+                    {poolKeys.length > 0 && (
+                      <button
+                        type="button"
+                        data-hold={g.key}
+                        onClick={() => void toggleHold(poolKeys, !manual)}
+                        className="min-h-9 rounded-full border border-line px-3 font-bold text-muted"
+                      >
+                        {manual ? 'Put back up' : 'Take down'}
+                      </button>
+                    )}
+                  </p>
+                );
+              })()}
               <ul className="mt-1 space-y-0.5 text-xs text-muted" data-who>
                 {g.picks.flatMap((p) =>
                   p.who.map((w) => (
@@ -452,6 +505,28 @@ function Liabilities({
                   )),
                 )}
               </ul>
+              {![...GAME_MARKETS, ...WEEK_MARKETS].includes(g.market as never) && (
+                <div className="mt-1 flex flex-wrap gap-1.5">
+                  {g.picks.map((p) => {
+                    const key = lineKey(p.market, p.gameId, p.pick);
+                    const on = bought.includes(key);
+                    return (
+                      <button
+                        key={key}
+                        type="button"
+                        aria-pressed={on}
+                        data-buyback={key}
+                        onClick={() => void toggleBuyBack(key)}
+                        className={`min-h-9 rounded-full border px-3 text-xs font-bold ${
+                          on ? 'border-accent bg-accent-soft text-accent' : 'border-line text-muted'
+                        }`}
+                      >
+                        {describeBet(p, g.week, games, name).title}: {on ? 'buying back' : 'not buying back'}
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
             </li>
           );
         })}
@@ -586,7 +661,7 @@ function BetFact({ act }: { act: Act }) {
     URL.revokeObjectURL(url);
   };
   const shown = all ? rows : rows.slice(0, 15);
-  const result = (r: BetFactRow) => (r.result === 'open' ? 'Open' : r.result === 'void' ? 'Refunded' : r.result === 'won' ? 'Won' : 'Lost');
+  const result = (r: BetFactRow) => (r.result === 'open' ? 'Open' : r.result === 'void' ? 'Refunded' : r.result === 'cashed' ? 'Cashed out' : r.result === 'won' ? 'Won' : 'Lost');
 
   return (
     <div data-betfact>
@@ -812,7 +887,39 @@ export function CommissionerTools({
       )}
       <div className="border-t border-line pt-3">
         <h3 className="mb-1 text-sm font-bold">Liabilities</h3>
-        <Liabilities teams={teams} games={games} act={act} board={state.board?.lines ?? []} />
+        <div className="mb-2 flex flex-wrap items-center gap-2 text-sm">
+          <button
+            type="button"
+            aria-pressed={state.settings.cashout?.enabled !== false}
+            data-cashout-switch
+            onClick={() => void act('cashoutset', { enabled: state.settings.cashout?.enabled === false })}
+            className="min-h-10 rounded-full border border-line px-4 text-sm font-bold"
+          >
+            Cash out: {state.settings.cashout?.enabled === false ? 'off' : 'on'}
+          </button>
+          <button
+            type="button"
+            aria-pressed={state.settings.risk?.enabled !== false}
+            data-risk-switch
+            onClick={() => void act('riskset', { enabled: state.settings.risk?.enabled === false })}
+            className="min-h-10 rounded-full border border-line px-4 text-sm font-bold"
+          >
+            Risk rules: {state.settings.risk?.enabled === false ? 'off' : 'on'}
+          </button>
+          <span className="text-xs text-muted">
+            Risk rules shorten, cap and take down lines on their own when too much money piles up on one side.
+            Bettors can sell weekly bets back for 20% off. Turn on “buying back” under a season-long line to get out from
+            under it.
+          </span>
+        </div>
+        <Liabilities
+          teams={teams}
+          games={games}
+          act={act}
+          board={state.board?.lines ?? []}
+          bought={state.settings.cashout?.futures ?? []}
+          held={state.settings.risk?.hold ?? []}
+        />
       </div>
       <div className="border-t border-line pt-3">
         <h3 className="mb-1 text-sm font-bold">All bets</h3>

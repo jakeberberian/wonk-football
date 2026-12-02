@@ -228,6 +228,26 @@ const CHIPS: Record<Future, { chip: string; title: string }> = {
   mile: { chip: 'The mile', title: 'To run the beer / hot dog mile' },
 };
 
+/** How each season-long market is graded. A bet on a team that never reaches the event loses: nothing is voided. */
+const RULES: Record<Future, string> = {
+  champion: 'Wins if the team wins the title game. A team that misses the playoffs, or loses along the way, loses the bet.',
+  final: 'Wins if the team plays in the title game, win or lose. A team that never gets there loses the bet.',
+  matchup:
+    'Wins if exactly these two teams play in the title game, in either order. Any other matchup loses the bet.',
+  top_seed: 'Wins if the team finishes the regular season as the #1 seed.',
+  points_leader: 'Wins if the team scores the most points in the regular season.',
+  playoffs: 'Wins if the team finishes in the top 6 of the regular-season standings.',
+  bye: 'Wins if the team finishes in the top 2 and gets a first-round bye.',
+  consolation:
+    'Wins if the team wins the consolation final. A team that makes the playoffs never plays in it, so the bet loses. Bets are never voided or refunded when a team makes the winners bracket.',
+  mile: 'Wins if the team loses the consolation fifth-place game, the beer / hot dog mile. A team that isn’t in that game loses the bet.',
+  specials:
+    'Yes on a new season high wins the moment a score tops it. No waits for the end of the season. The other questions are decided by the final standings and the title game.',
+};
+
+const FUTURES_RULES =
+  'Prices are set before anyone knows who makes it, so a bet is never voided or refunded because a team misses the event. A tie in the deciding game leaves bets open until there’s a winner. Futures can’t be cashed out unless the commissioner opens one up.';
+
 export function FuturesBoard({
   lines,
   teams,
@@ -264,14 +284,14 @@ export function FuturesBoard({
       </div>
       {market === 'specials' ? (
         <Section>
-          <Heading title={CHIPS.specials.title} hint={`$${caps.prop} max on each question.`} />
+          <Heading title={CHIPS.specials.title} hint={`$${caps.prop} max on each question. ${RULES.specials} ${FUTURES_RULES}`} />
           <Questions lines={lines} markets={SPECIAL_MARKETS} counter={counter} />
         </Section>
       ) : (
         <TeamList
           key={market}
           title={CHIPS[market].title}
-          hint={`$${market === 'champion' ? caps.core : caps.prop} max on each. Anything not listed isn’t on offer.`}
+          hint={`$${market === 'champion' ? caps.core : caps.prop} max on each. ${RULES[market]} ${FUTURES_RULES} Anything not listed isn’t on offer.`}
           lines={lines.filter((l) => l.market === market)}
           teams={teams}
           counter={counter}

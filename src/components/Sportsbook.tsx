@@ -324,7 +324,7 @@ export function Sportsbook({
       )}
       {(view === 'games' || view === 'props' || view === 'futures') && board()}
       {view === 'mine' &&
-        (state ? <MyBets state={state} games={games} teams={teams} /> : <p className="text-sm">No bets to show.</p>)}
+        (state ? <MyBets state={state} games={games} teams={teams} act={act} /> : <p className="text-sm">No bets to show.</p>)}
       {view === 'leaders' &&
         (state ? <Leaders state={state} games={games} teams={teams} /> : <p className="text-sm">No standings to show.</p>)}
 
@@ -344,6 +344,11 @@ export function Sportsbook({
           </li>
           <li>If a parlay leg is refunded, the legs left are priced again.</li>
           <li>A bet keeps the price it was placed at and can’t be cancelled.</li>
+          <li>
+            Cash out: before betting closes, an open game or weekly bet can be sold back for its current worth less a 20%
+            fee, and you give up the win. Season-long bets can’t be cashed out unless the commissioner opens one up. A
+            cashed-out bet still counts toward its limit. Cash out opens a few minutes after a bet.
+          </li>
           <li>Betting closes at the week’s first NFL kickoff, or sooner if a score changes.</li>
           <li>No betting against your own team: not the other side or the under in your game, not yourself to have the week’s lowest score or to finish last.</li>
           <li>Everything else is open, including futures on the team you’re playing.</li>

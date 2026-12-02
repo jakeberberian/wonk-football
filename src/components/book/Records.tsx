@@ -1,12 +1,102 @@
 'use client';
 
+import { useState } from 'react';
 import { describeBet, type Bet, type BookState, type LeaderRow } from '../../lib/book';
+import type { Reply } from '../../hooks/useBook';
 import { formatPrice } from '../../lib/odds';
 import type { Game } from '../../lib/types';
 import { Heading, Section, type TeamLookup } from '../ui';
 import { bucks, ResultPill } from './parts';
 
-function Slip({ bet, games, teams, who }: { bet: Bet; games: readonly Game[]; teams: TeamLookup; who?: string }) {
+type Act = (action: string, payload?: Record<string, unknown>) => Promise<Reply>;
+
+/** Sell an open bet back at the price on offer. It asks once, and the server checks the amount again. */
+function CashOut({ bet, act }: { bet: Bet; act: Act }) {
+  const [asking, setAsking] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState<string | null>(null);
+  const quote = bet.cashout;
+  if (!quote) return null;
+  if (quote.offer === undefined) {
+    return quote.reason ? (
+      <p className="mt-1 text-xs text-muted" data-cashout-reason={bet.id}>
+        {quote.reason}
+      </p>
+    ) : null;
+  }
+  const offer = quote.offer;
+  const confirm = async () => {
+    setBusy(true);
+    const reply = await act('cashout', { betId: bet.id, offer });
+    setBusy(false);
+    if (reply.error) {
+      setAsking(false);
+      setMessage(reply.error);
+    }
+  };
+  return (
+    <div className="mt-2" data-cashout={bet.id}>
+      {asking ? (
+        <div className="rounded-lg bg-raised p-2 text-sm">
+          <p>
+            Take <b>{bucks(offer)}</b> now? You give up the {bucks(bet.returns)} this bet returns if it wins. This can’t be
+            undone.
+          </p>
+          <div className="mt-2 flex gap-2">
+            <button
+              type="button"
+              disabled={busy}
+              onClick={confirm}
+              data-cashout-confirm={bet.id}
+              className="min-h-10 rounded-full bg-accent px-4 text-sm font-bold text-page disabled:opacity-50"
+            >
+              {busy ? 'Cashing out…' : `Cash out ${bucks(offer)}`}
+            </button>
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => setAsking(false)}
+              className="min-h-10 rounded-full px-4 text-sm font-semibold text-muted"
+            >
+              Keep it
+            </button>
+          </div>
+        </div>
+      ) : (
+        <button
+          type="button"
+          onClick={() => {
+            setMessage(null);
+            setAsking(true);
+          }}
+          data-cashout-open={bet.id}
+          className="min-h-10 rounded-full border border-line px-4 text-sm font-bold"
+        >
+          Cash out {bucks(offer)}
+        </button>
+      )}
+      {message && (
+        <p role="alert" className="mt-1 text-xs text-bad" data-cashout-error={bet.id}>
+          {message}
+        </p>
+      )}
+    </div>
+  );
+}
+
+function Slip({
+  bet,
+  games,
+  teams,
+  who,
+  act,
+}: {
+  bet: Bet;
+  games: readonly Game[];
+  teams: TeamLookup;
+  who?: string;
+  act?: Act;
+}) {
   const { title, detail } = describeBet(bet, bet.week, games, (id) => teams[id].name);
   const outcome =
     bet.result === 'open'
@@ -15,7 +105,9 @@ function Slip({ bet, games, teams, who }: { bet: Bet; games: readonly Game[]; te
         ? `paid ${bucks(bet.paid)}`
         : bet.result === 'void'
           ? 'stake returned'
-          : `lost ${bucks(bet.stake)}`;
+          : bet.result === 'cashed'
+            ? `cashed out for ${bucks(bet.paid)}`
+            : `lost ${bucks(bet.stake)}`;
   return (
     <li className="flex items-start gap-3 border-t border-line py-2" data-bet={bet.id}>
       <div className="min-w-0 flex-1">
@@ -44,13 +136,24 @@ function Slip({ bet, games, teams, who }: { bet: Bet; games: readonly Game[]; te
         <p className="text-xs tabular-nums text-muted">
           {bucks(bet.stake)} at {formatPrice(bet.price)} · {outcome}
         </p>
+        {act && bet.result === 'open' && <CashOut bet={bet} act={act} />}
       </div>
       <ResultPill result={bet.result} />
     </li>
   );
 }
 
-export function MyBets({ state, games, teams }: { state: BookState; games: readonly Game[]; teams: TeamLookup }) {
+export function MyBets({
+  state,
+  games,
+  teams,
+  act,
+}: {
+  state: BookState;
+  games: readonly Game[];
+  teams: TeamLookup;
+  act: Act;
+}) {
   const me = state.me;
   if (!me) return <p className="text-sm">Sign in above to see your bets.</p>;
   const open = me.bets.filter((b) => b.result === 'open');
@@ -77,7 +180,7 @@ export function MyBets({ state, games, teams }: { state: BookState; games: reado
         {open.length ? (
           <ul>
             {open.map((b) => (
-              <Slip key={b.id} bet={b} games={games} teams={teams} />
+              <Slip key={b.id} bet={b} games={games} teams={teams} act={act} />
             ))}
           </ul>
         ) : (
@@ -117,7 +220,7 @@ export function Leaders({ state, games, teams }: { state: BookState; games: read
             const qualifies = placed(r) > 0;
             const rank = qualifies ? 1 + eligible.filter((o) => o.total > r.total).length : null;
             const joined = state.claimed.includes(r.teamId);
-            const record = `${r.won} won, ${r.lost} lost${r.open ? `, ${r.open} open` : ''}`;
+            const record = `${r.won} won, ${r.lost} lost${r.cashed ? `, ${r.cashed} cashed out` : ''}${r.open ? `, ${r.open} open` : ''}`;
             return (
               <li
                 key={r.teamId}
@@ -130,7 +233,7 @@ export function Leaders({ state, games, teams }: { state: BookState; games: read
                 <span className="min-w-0">
                   <span className="block truncate text-sm font-bold">{teams[r.teamId].name}</span>
                   <span className="block text-xs text-muted">
-                    {r.won + r.lost + r.open ? record : joined ? 'No bets yet' : 'Not signed up'}{!qualifies && joined ? ' · bet to qualify' : ''}
+                    {r.won + r.lost + r.open + (r.cashed ?? 0) ? record : joined ? 'No bets yet' : 'Not signed up'}{!qualifies && joined ? ' · bet to qualify' : ''}
                   </span>
                 </span>
                 <span

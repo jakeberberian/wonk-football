@@ -108,9 +108,25 @@ export interface BoardLine {
   /** The posted price and number, present only once the betting has moved them. */
   open?: number;
   openLine?: number;
+  /** The book is taking no more on this line right now. */
+  suspended?: boolean;
+  /** Why it is down, in words for a bettor. */
+  why?: string;
+  /** The most that can still be bet on this line. Only present when it is under the usual limit. */
+  room?: number;
 }
 
-export type BetResult = 'open' | 'won' | 'lost' | 'void';
+export type BetResult = 'open' | 'won' | 'lost' | 'void' | 'cashed';
+
+/** What the book will pay to buy an open bet back, or why it won't. */
+export interface CashoutOffer {
+  /** Wonk Bucks paid now. Absent when there is no offer. */
+  offer?: number;
+  /** What the bet is worth before the margin. */
+  value?: number;
+  margin?: number;
+  reason?: string;
+}
 
 export interface ParlayLeg {
   market: Market;
@@ -139,6 +155,9 @@ export interface Bet {
   paid: number;
   /** What a win returns, stake included. */
   returns: number;
+  /** Only on open bets: the offer to sell it back right now. */
+  cashout?: CashoutOffer | null;
+  cashedAt?: string | null;
 }
 
 export interface LeaderRow {
@@ -148,6 +167,7 @@ export interface LeaderRow {
   open: number;
   won: number;
   lost: number;
+  cashed?: number;
   /** Bets placed, not counting any the commissioner cancelled. One makes a team prize-eligible. */
   placed: number;
 }
@@ -159,6 +179,20 @@ export interface BookSettings {
   maxPropStake: number;
   /** Total allowed on parlays each week. */
   maxParlayStake: number;
+  risk?: {
+    enabled?: boolean;
+    /** Line keys the commissioner has taken down. */
+    hold?: string[];
+    /** Line keys kept up past the automatic rules. */
+    release?: string[];
+  };
+  cashout?: {
+    enabled?: boolean;
+    /** Season-long line keys the commissioner is buying back. */
+    futures?: string[];
+    margin?: number;
+    minAgeMinutes?: number;
+  };
 }
 
 export interface BookState {
@@ -234,7 +268,7 @@ export interface OddsLogRow {
   postedLine: number | null;
   postedPrice: number;
   postedDecimal: number;
-  reason: 'bet' | 'parlay' | 'void' | 'posted';
+  reason: 'bet' | 'parlay' | 'void' | 'cashout' | 'posted';
 }
 
 /** One row of the BetFact view, as the commissioner downloads it. */
@@ -264,6 +298,10 @@ export interface BetFactRow {
   paid: number | null;
   net: number | null;
   voided: boolean;
+  cashed_out: number | null;
+  cashed_at: string | null;
+  cashout_value: number | null;
+  cashout_margin: number | null;
 }
 
 const csvCell = (value: unknown): string => {

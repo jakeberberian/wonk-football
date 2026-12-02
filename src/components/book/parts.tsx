@@ -55,6 +55,18 @@ export function PriceButton({
       </span>
     );
   }
+  if (line.suspended) {
+    return (
+      <span
+        data-down={line.key}
+        title={line.why}
+        className="flex min-h-12 flex-col items-center justify-center rounded-lg border border-dashed border-line px-1 text-xs leading-tight text-muted"
+      >
+        <span>Down</span>
+        <span className="text-[10px]">{formatPrice(line.price)}</span>
+      </span>
+    );
+  }
   const selected = counter.selected(line.key);
   const blocked = counter.open && counter.blocked(line) !== null;
   const lineMoved = line.openLine !== undefined && line.openLine !== line.line;
@@ -97,6 +109,7 @@ const RESULTS: Record<BetResult, [string, string]> = {
   won: ['Won', 'bg-in-soft text-in'],
   lost: ['Lost', 'bg-bad-soft text-bad'],
   void: ['Refunded', 'bg-raised text-muted'],
+  cashed: ['Cashed out', 'bg-raised text-muted'],
 };
 
 export function ResultPill({ result }: { result: BetResult }) {

@@ -51,7 +51,8 @@ export function BetSlip({
   const { title, detail } = describeBet(line, week, games, (id) => teams[id].name);
   const cap = stakeCap(line.market, state.settings);
   const room = me ? Math.max(0, cap - alreadyStaked(me.bets, line, week)) : cap;
-  const most = me ? Math.floor(Math.min(room, me.available)) : cap;
+  // The book can also run out of room on a line, whatever the bettor's own limit is.
+  const most = me ? Math.floor(Math.min(room, me.available, line.room ?? Infinity)) : Math.min(cap, line.room ?? cap);
   const stake = Number(text);
   const valid = Number.isInteger(stake) && stake >= 1 && stake <= most;
 
@@ -95,7 +96,11 @@ export function BetSlip({
           </p>
         )}
 
-        {blocked ? (
+        {line.suspended ? (
+          <p className="mt-3 text-sm font-semibold text-bad" data-slip-down>
+            {line.why ?? 'This line is down right now.'}
+          </p>
+        ) : blocked ? (
           <p className="mt-3 text-sm font-semibold text-bad">{blocked}</p>
         ) : !me && !guest ? (
           <div className="mt-3 border-t border-line pt-3">
@@ -103,7 +108,11 @@ export function BetSlip({
           </div>
         ) : most < 1 ? (
           <p className="mt-3 text-sm font-semibold text-bad">
-            {room < 1 ? `You’re at the $${cap} limit on this one.` : 'You’re out of Wonk Bucks to bet right now.'}
+            {room < 1
+              ? `You’re at the $${cap} limit on this one.`
+              : me && me.available < 1
+                ? 'You’re out of Wonk Bucks to bet right now.'
+                : 'This line is full. It comes back if bets come off.'}
           </p>
         ) : (
           <form onSubmit={place} className="mt-3 space-y-3">
@@ -145,7 +154,7 @@ export function BetSlip({
               </div>
             </div>
             <p className="text-xs text-muted">
-              ${cap} limit here. You can put up to ${most} more on it.
+              ${cap} limit here. You can put up to ${most} more on it{line.room !== undefined && line.room <= most ? ', the most the book will take on this line right now' : ''}.
             </p>
             {text !== '' && !valid && <p className="text-sm font-semibold text-bad">Enter $1 to ${most}.</p>}
             {valid && (

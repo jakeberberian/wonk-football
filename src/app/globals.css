@@ -51,3 +51,26 @@ summary {
 @media (prefers-reduced-motion: reduce) {
   * { transition: none !important; animation: none !important; }
 }
+
+/* A short burst when a bet comes in. Left out for anyone who asks for less motion. */
+@keyframes confetti-fall {
+  0% { transform: translate3d(0, -16px, 0) rotate(0deg); opacity: 1; }
+  100% { transform: translate3d(var(--dx, 0), 150px, 0) rotate(var(--rot, 180deg)); opacity: 0; }
+}
+.confetti span {
+  position: absolute;
+  top: 0;
+  width: 7px;
+  height: 11px;
+  border-radius: 2px;
+  opacity: 0;
+  animation: confetti-fall 1.9s ease-out both;
+}
+.confetti span:nth-child(5n + 1) { --dx: -40px; --rot: 220deg; }
+.confetti span:nth-child(5n + 2) { --dx: -18px; --rot: -260deg; }
+.confetti span:nth-child(5n + 3) { --dx: 6px; --rot: 300deg; }
+.confetti span:nth-child(5n + 4) { --dx: 24px; --rot: -200deg; }
+.confetti span:nth-child(5n) { --dx: 44px; --rot: 340deg; }
+@media (prefers-reduced-motion: reduce) {
+  .confetti { display: none; }
+}

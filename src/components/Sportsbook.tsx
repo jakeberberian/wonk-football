@@ -381,7 +381,8 @@ export function Sportsbook({
             Parlays: {PARLAY.minLegs} to {PARLAY.maxLegs} game lines from different matchups. More legs, bigger house edge. ${settings.maxParlayStake} a
             week in total.
           </li>
-          <li>A bet keeps its price and can’t be cancelled.</li>
+          <li>Prices and numbers move as bets come in. Your bet keeps the one you got and can’t be cancelled.</li>
+          <li>Extra numbers on one question (alt spreads, team totals, weekly over/unders) share one limit.</li>
           {state?.settings.boost?.enabled && (
             <li>
               Boost: once a week, up to ${state.settings.boost.maxStake ?? 25} on a single bet. Not for parlays or cash out.
@@ -391,7 +392,8 @@ export function Sportsbook({
           <li>Betting closes at the week’s first kickoff, or sooner if a score changes.</li>
           <li>No betting against your own team. In your own game, only your team to win. Futures on your own team are open, and you can back it to outscore any other team.</li>
           <li>Other people see your bets once the week closes.</li>
-          <li>Ties on game bets are refunded. Tied highest or lowest scorers all win.</li>
+          <li>Ties on game bets and exact numbers are refunded. Tied highest or lowest scorers all win.</li>
+          <li>Season markets settle after Week 14. Biggest mover settles after the bracket.</li>
           <li>The commissioner can cancel an obvious pricing mistake.</li>
           <li>Most Wonk Bucks after Week 17 picks their Week 1 opponent next season. Place at least one bet to qualify.</li>
         </ul>

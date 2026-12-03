@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
 import {
   describeBet,
   GAME_EXTRA_MARKETS,
@@ -72,11 +72,14 @@ export function Bookmaker({
   teams,
   games,
   act,
+  between,
 }: {
   state: BookState;
   teams: TeamLookup;
   games: readonly Game[];
   act: Act;
+  /** Shown after the pools and their detail, before the history. */
+  between?: ReactNode;
 }) {
   const [data, setData] = useState<Data | null>(null);
   const [error, setError] = useState('');
@@ -269,10 +272,10 @@ export function Bookmaker({
           games={games}
           name={name}
           who={who}
-          act={act}
-          onChanged={load}
         />
       )}
+
+      {between}
 
       <ChartCard
         id="handle-days"
@@ -394,8 +397,6 @@ export function Bookmaker({
         )}
       </ChartCard>
 
-      <RiskStatus board={board} limits={limits} games={games} name={name} held={state.settings.risk?.hold ?? []} />
-
       {sharp.length > 0 && (
         <ChartCard
           id="sharp"
@@ -450,8 +451,6 @@ function PoolDetail({
   games,
   name,
   who,
-  act,
-  onChanged,
 }: {
   pool: Pool;
   board: readonly BoardLine[];
@@ -461,22 +460,12 @@ function PoolDetail({
   games: readonly Game[];
   name: (id: string) => string;
   who: (id: string) => string;
-  act: Act;
-  onChanged: () => Promise<void>;
 }) {
-  const [error, setError] = useState('');
   const lines = boardLinesOf(pool, board);
   const keys = lines.map((l) => l.key);
   const manual = keys.some((k) => held.includes(k));
   const down = lines.some((l) => l.suspended);
   const text = poolTitle(pool, games, name);
-
-  const toggleHold = async () => {
-    const next = manual ? held.filter((k) => !keys.includes(k)) : [...new Set([...held, ...keys])];
-    const reply = await act('riskset', { hold: next });
-    setError(reply.error ?? '');
-    await onChanged();
-  };
 
   // Price of each line over time: where it was posted, then every move since.
   const to = Date.now();
@@ -502,17 +491,6 @@ function PoolDetail({
     >
       <div className="flex flex-wrap items-center gap-2 text-xs" data-risk={pool.key}>
         {down && <span className="font-bold text-bad">{manual ? 'Held by you' : 'Down automatically'}</span>}
-        {keys.length > 0 && (
-          <button
-            type="button"
-            data-hold={pool.key}
-            onClick={() => void toggleHold()}
-            className="min-h-9 rounded-full border border-line px-3 font-bold text-muted"
-          >
-            {manual ? 'Put back up' : 'Take down'}
-          </button>
-        )}
-        {error && <span className="font-semibold text-bad">{error}</span>}
       </div>
 
       <table className="mt-2 w-full text-xs tabular-nums" data-pool-picks>
@@ -572,7 +550,7 @@ function PoolDetail({
 }
 
 /** Every line that is down, shortened or running out of room, and why. */
-function RiskStatus({
+export function RiskStatus({
   board,
   limits,
   games,

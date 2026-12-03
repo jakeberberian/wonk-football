@@ -384,13 +384,6 @@ export function Liabilities({
     setError(reply.error ?? '');
   };
 
-  // Take every line in a pool down, or put it back up.
-  const toggleHold = async (keys: string[], down: boolean) => {
-    const next = down ? [...new Set([...held, ...keys])] : held.filter((k) => !keys.includes(k));
-    const reply = await act('riskset', { hold: next });
-    setError(reply.error ?? '');
-  };
-
   if (error) return <p className="text-sm font-semibold text-bad">{error}</p>;
   if (!data) return <p className="text-sm text-muted">Loading…</p>;
 
@@ -447,16 +440,6 @@ export function Liabilities({
                       <span className="font-bold text-bad" data-risk-down>
                         {manual ? 'Held by you' : 'Down automatically'}
                       </span>
-                    )}
-                    {poolKeys.length > 0 && (
-                      <button
-                        type="button"
-                        data-hold={g.key}
-                        onClick={() => void toggleHold(poolKeys, !manual)}
-                        className="min-h-9 rounded-full border border-line px-3 font-bold text-muted"
-                      >
-                        {manual ? 'Put back up' : 'Take down'}
-                      </button>
                     )}
                   </p>
                 );

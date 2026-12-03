@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, type ReactNode } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import type { Reply } from '../../hooks/useBook';
 import {
   FUTURE_MARKETS,
@@ -14,22 +14,42 @@ import {
 import type { Game } from '../../lib/types';
 import { Segmented, type TeamLookup } from '../ui';
 import { BetFact, needsLines, People, PRIMARY, WhatMoved, type Act } from './Account';
-import { Bookmaker } from './Bookmaker';
+import { riskLimits } from '../../lib/bookmaker';
+import { Bookmaker, RiskStatus } from './Bookmaker';
 import { ExposurePage } from './Exposure';
 import { Prices } from './Prices';
 
-type Section = 'bets' | 'lines' | 'people';
+type Section = 'risk' | 'lines' | 'bets' | 'people';
+type Panel = 'stop' | 'rules' | null;
 
-/** A fold-out whose contents load only once it is opened. */
-function Fold({ title, id, children }: { title: string; id: string; children: ReactNode }) {
-  const [open, setOpen] = useState(false);
+/** A full-screen page over the Book, for the things you open now and then. */
+function Sheet({ id, title, onClose, children }: { id: string; title: string; onClose: () => void; children: ReactNode }) {
+  useEffect(() => {
+    const key = (e: KeyboardEvent) => e.key === 'Escape' && onClose();
+    window.addEventListener('keydown', key);
+    return () => window.removeEventListener('keydown', key);
+  }, [onClose]);
   return (
-    <details {...({ [`data-${id}`]: '' } as Record<string, string>)} onToggle={(e: { currentTarget: { open: boolean } }) => setOpen(e.currentTarget.open)}>
-      <summary className="min-h-10 cursor-pointer py-2 text-sm font-bold">{title}</summary>
-      {open && <div className="pt-2">{children}</div>}
-    </details>
+    <div role="dialog" aria-modal="true" aria-label={title} data-sheet={id} className="fixed inset-0 z-50 overflow-y-auto bg-page">
+      <div className="mx-auto max-w-2xl p-4">
+        <div className="flex items-center justify-between gap-3">
+          <h2 className="text-lg font-extrabold">{title}</h2>
+          <button
+            type="button"
+            data-sheet-close
+            onClick={onClose}
+            className="min-h-11 rounded-full border border-line px-4 text-sm font-bold"
+          >
+            Close
+          </button>
+        </div>
+        <div className="mt-3 space-y-5">{children}</div>
+      </div>
+    </div>
   );
 }
+
+const ICON = 'relative grid size-11 shrink-0 place-items-center rounded-full border';
 
 /** The commissioner's workspace: every bet, and the lines. */
 export function BetManager({
@@ -53,23 +73,81 @@ export function BetManager({
   /** The day the rosters behind the prices were read. */
   rosterAsOf: string | null;
 }) {
-  // With no lines up yet, start where the work is, and stay there after posting.
-  const [section, setChosen] = useState<Section>(() => (needsLines(state) ? 'lines' : 'bets'));
+  // With no lines up yet, start where the work is. Otherwise start on the risk.
+  const [section, setChosen] = useState<Section>(() => (needsLines(state) ? 'lines' : 'risk'));
+  const [panel, setPanel] = useState<Panel>(null);
+  const risk = state.settings.risk;
+  const held = (risk?.hold?.length ?? 0) + (risk?.holdGames?.length ?? 0);
+  const closePanel = () => setPanel(null);
 
   return (
     <div className="space-y-4" data-bet-manager>
-      <Segmented
-        label="Bet Manager sections"
-        value={section}
-        onChange={setChosen}
-        compact
-        options={[
-          { value: 'bets', label: 'Bets' },
-          { value: 'lines', label: needsLines(state) ? 'Lines •' : 'Lines' },
-          { value: 'people', label: 'People' },
-        ]}
-      />
-      {section === 'bets' && <BetFact act={act} teams={teams} games={games} />}
+      <div className="flex items-center gap-2">
+        <div className="min-w-0 flex-1">
+          <Segmented
+            label="Bet Manager sections"
+            value={section}
+            onChange={setChosen}
+            compact
+            options={[
+              { value: 'risk', label: 'Risk' },
+              { value: 'lines', label: needsLines(state) ? 'Lines •' : 'Lines' },
+              { value: 'bets', label: 'Bets' },
+              { value: 'people', label: 'People' },
+            ]}
+          />
+        </div>
+        <button
+          type="button"
+          data-stop
+          aria-label={held ? `Take lines down (${held} held)` : 'Take lines down'}
+          onClick={() => setPanel('stop')}
+          className={`${ICON} border-bad text-bad ${held ? 'bg-bad-soft' : ''}`}
+        >
+          <svg viewBox="0 0 24 24" className="size-6" aria-hidden="true">
+            <path d="M8.2 2h7.6L22 8.2v7.6L15.8 22H8.2L2 15.8V8.2z" fill="currentColor" />
+            <rect x="7" y="10.5" width="10" height="3" rx="1.2" fill="var(--color-page)" />
+          </svg>
+          {held > 0 && (
+            <span className="absolute -right-1 -top-1 grid min-w-5 place-items-center rounded-full bg-bad px-1 text-[11px] font-extrabold text-page">
+              {held}
+            </span>
+          )}
+        </button>
+        <button
+          type="button"
+          data-rules
+          aria-label="Rules"
+          onClick={() => setPanel('rules')}
+          className={`${ICON} border-line text-muted`}
+        >
+          <svg viewBox="0 0 24 24" className="size-6" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
+            <circle cx="12" cy="12" r="3.2" />
+            <path d="M19.4 13.5a7.7 7.7 0 0 0 0-3l2-1.5-2-3.4-2.3.9a7.6 7.6 0 0 0-2.6-1.5L14 2.5h-4l-.5 2.5a7.6 7.6 0 0 0-2.6 1.5l-2.3-.9-2 3.4 2 1.5a7.7 7.7 0 0 0 0 3l-2 1.5 2 3.4 2.3-.9a7.6 7.6 0 0 0 2.6 1.5l.5 2.5h4l.5-2.5a7.6 7.6 0 0 0 2.6-1.5l2.3.9 2-3.4z" />
+          </svg>
+        </button>
+      </div>
+
+      {panel === 'stop' && (
+        <Sheet id="stop" title="Take lines down" onClose={closePanel}>
+          <TakeDown state={state} teams={teams} games={games} act={act} />
+        </Sheet>
+      )}
+      {panel === 'rules' && (
+        <Sheet id="rules" title="Rules" onClose={closePanel}>
+          <Rules state={state} teams={teams} games={games} act={act} />
+        </Sheet>
+      )}
+
+      {section === 'risk' && (
+        <Bookmaker
+          state={state}
+          games={games}
+          teams={teams}
+          act={act}
+          between={<ExposurePage state={state} teams={teams} games={games} act={act} />}
+        />
+      )}
       {section === 'lines' && (
         <Lines
           state={state}
@@ -82,8 +160,34 @@ export function BetManager({
           rosterAsOf={rosterAsOf}
         />
       )}
+      {section === 'bets' && <BetFact act={act} teams={teams} games={games} />}
       {section === 'people' && <People teams={teams} act={act} me={state.me?.teamId ?? ''} state={state} />}
     </div>
+  );
+}
+
+/** Stake and risk limits, the switches, and the lines the rules have touched. The one place for settings. */
+function Rules({ state, teams, games, act }: { state: BookState; teams: TeamLookup; games: readonly Game[]; act: Act }) {
+  const s = state.settings;
+  const name = (id: string) => teams[id]?.name ?? id;
+  return (
+    <>
+      <LineRules state={state} act={act} />
+      <section data-stake-limits>
+        <h3 className="text-sm font-bold">Bet limits</h3>
+        <p className="text-sm text-muted">
+          ${s.maxStake} on a game or champion pick, ${s.maxPropStake} on anything else, ${s.maxParlayStake} on a parlay.
+        </p>
+      </section>
+      <BoostSetup state={state} act={act} />
+      <RiskStatus
+        board={state.board?.lines ?? []}
+        limits={riskLimits(state.settings)}
+        games={games}
+        name={name}
+        held={state.settings.risk?.hold ?? []}
+      />
+    </>
   );
 }
 
@@ -118,21 +222,7 @@ function Lines({
           <WhatMoved changes={changes} />
         </details>
       )}
-      <TakeDown state={state} teams={teams} games={games} act={act} />
       <Prices state={state} teams={teams} games={games} act={act} />
-      <Fold title="Book overview" id="overview-details">
-        <Bookmaker state={state} games={games} teams={teams} act={act} />
-      </Fold>
-      <Fold title="Exposure" id="exposure-details">
-        <ExposurePage state={state} teams={teams} games={games} act={act} />
-      </Fold>
-      <details data-controls>
-        <summary className="min-h-10 cursor-pointer py-2 text-sm font-bold">Controls</summary>
-        <div className="space-y-5 pt-2">
-          <BoostSetup state={state} act={act} />
-          <LineRules state={state} act={act} />
-        </div>
-      </details>
     </div>
   );
 }
@@ -289,7 +379,7 @@ function TakeDown({
   const heldGames = state.settings.risk?.holdGames ?? [];
   const heldLines = state.settings.risk?.hold ?? [];
   const [error, setError] = useState('');
-  if (!board || board.stale) return null;
+  if (!board || board.stale) return <p className="text-sm text-muted">No lines are up to take down.</p>;
 
   const isWeekly = (l: BoardLine) => l.gameId === null && (WEEK_MARKETS as readonly string[]).includes(l.market);
   const groups: Group[] = [

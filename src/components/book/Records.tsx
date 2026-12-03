@@ -1,6 +1,6 @@
 'use client';
 
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { describeBet, type Bet, type BookState, type LeaderRow } from '../../lib/book';
 import type { Reply } from '../../hooks/useBook';
 import { formatPrice } from '../../lib/odds';
@@ -108,8 +108,14 @@ function Slip({
           : bet.result === 'cashed'
             ? `cashed out for ${bucks(bet.paid)}`
             : `lost ${bucks(bet.stake)}`;
+  const won = bet.result === 'won';
+  const profit = Math.round((bet.paid - bet.stake) * 100) / 100;
   return (
-    <li className="flex items-start gap-3 border-t border-line py-2" data-bet={bet.id}>
+    <li
+      className={`flex items-start gap-3 py-2 ${won ? 'my-1 rounded-xl border-l-4 border-in bg-in-soft px-3' : 'border-t border-line'}`}
+      data-bet={bet.id}
+      data-won={won ? '' : undefined}
+    >
       <div className="min-w-0 flex-1">
         {who && <p className="text-xs font-bold text-accent">{who}</p>}
         <p className="text-sm font-bold leading-tight">{title}</p>
@@ -138,8 +144,73 @@ function Slip({
         </p>
         {act && bet.result === 'open' && <CashOut bet={bet} act={act} />}
       </div>
-      <ResultPill result={bet.result} />
+      <div className="shrink-0 text-right">
+        <ResultPill result={bet.result} />
+        {won && profit > 0 && (
+          <p className="mt-1 text-lg font-extrabold tabular-nums text-in" data-profit>
+            +{bucks(profit)}
+          </p>
+        )}
+      </div>
     </li>
+  );
+}
+
+const SEEN_WINS = 'wonk-wins-seen';
+const readSeen = (): string[] => {
+  try {
+    return JSON.parse(window.localStorage.getItem(SEEN_WINS) ?? '[]') as string[];
+  } catch {
+    return [];
+  }
+};
+
+const CONFETTI = ['var(--color-in)', 'var(--color-accent)', 'var(--color-bye)', 'var(--color-in)', 'var(--color-accent)'];
+
+/** A one-time pop for bets that have won since you last looked. */
+function WinBanner({ wins }: { wins: readonly Bet[] }) {
+  const [fresh, setFresh] = useState<readonly Bet[]>([]);
+  useEffect(() => {
+    const seen = new Set(readSeen());
+    setFresh(wins.filter((b) => !seen.has(String(b.id))));
+  }, [wins]);
+  if (!fresh.length) return null;
+  const profit = fresh.reduce((sum, b) => sum + (b.paid - b.stake), 0);
+  const dismiss = () => {
+    try {
+      window.localStorage.setItem(SEEN_WINS, JSON.stringify([...new Set([...readSeen(), ...wins.map((b) => String(b.id))])]));
+    } catch {
+      /* private mode: the banner just comes back next time */
+    }
+    setFresh([]);
+  };
+  return (
+    <div className="relative overflow-hidden rounded-2xl border border-in bg-in-soft p-4" data-win-banner role="status">
+      <div className="confetti pointer-events-none absolute inset-0" aria-hidden="true">
+        {Array.from({ length: 26 }, (_, i) => (
+          <span
+            key={i}
+            style={{
+              left: `${(i * 37) % 100}%`,
+              background: CONFETTI[i % CONFETTI.length],
+              animationDelay: `${(i % 7) * 90}ms`,
+            }}
+          />
+        ))}
+      </div>
+      <p className="text-sm font-bold text-in">{fresh.length === 1 ? 'You cashed a ticket' : `${fresh.length} tickets came in`}</p>
+      <p className="text-3xl font-extrabold tabular-nums text-in" data-win-total>
+        +{bucks(Math.round(profit * 100) / 100)}
+      </p>
+      <button
+        type="button"
+        data-win-dismiss
+        onClick={dismiss}
+        className="mt-2 min-h-10 rounded-full bg-in px-5 text-sm font-bold text-page"
+      >
+        Nice
+      </button>
+    </div>
   );
 }
 
@@ -160,8 +231,12 @@ export function MyBets({
   const settled = me.bets.filter((b) => b.result !== 'open');
   const atRisk = open.reduce((sum, b) => sum + b.stake, 0);
   const net = settled.reduce((sum, b) => sum + b.paid - b.stake, 0);
+  const wins = settled.filter((b) => b.result === 'won');
+  const losses = settled.filter((b) => b.result === 'lost');
+  const best = wins.reduce((top, b) => Math.max(top, b.paid - b.stake), 0);
   return (
     <div className="space-y-6">
+      <WinBanner wins={wins} />
       <dl className="grid grid-cols-2 gap-3">
         <div className="rounded-xl bg-card p-3">
           <dt className="text-xs text-muted">Riding on open bets</dt>
@@ -174,6 +249,22 @@ export function MyBets({
             {bucks(Math.abs(Math.round(net * 100) / 100))}
           </dd>
         </div>
+        {(wins.length > 0 || losses.length > 0) && (
+          <>
+            <div className="rounded-xl bg-card p-3" data-record>
+              <dt className="text-xs text-muted">Record</dt>
+              <dd className="text-xl font-extrabold tabular-nums">
+                {wins.length}–{losses.length}
+              </dd>
+            </div>
+            <div className="rounded-xl bg-card p-3" data-best-hit>
+              <dt className="text-xs text-muted">Best hit</dt>
+              <dd className={`text-xl font-extrabold tabular-nums ${best > 0 ? 'text-in' : ''}`}>
+                {best > 0 ? `+${bucks(Math.round(best * 100) / 100)}` : '–'}
+              </dd>
+            </div>
+          </>
+        )}
       </dl>
       <Section>
         <Heading title="Open bets" />

@@ -99,8 +99,10 @@ Rules the database enforces:
 - Everyone starts with $1,000. A name and 4-digit PIN signs in. The first visit
   creates the PIN. Five wrong tries lock the name for an hour.
 - $250 per game or champion pick, $100 on each other pick.
-- Parlays: 2 or 3 game lines from different matchups, $100 a week in total.
+- Parlays: 2 to 5 game lines from different matchups, $100 a week in total. The house margin grows with each leg (20% at two, 50% at five).
 - In your own game you can only bet your team to win (no spread, margin, total or team total, because your lineup moves them). Elsewhere, no betting against your own team (yourself to have the week's lowest score, finish last or lose the mile). Every other bet is open, including futures on this week's opponent.
+- Head to head: any two teams playing that week, either to outscore the other (a tie refunds). You can back your own team to outscore another, never to be outscored. Highest-scoring loser: your own team can't be picked.
+- Standings bets settle on the final regular-season table (record, then points): win totals (a tie is half a win), over or under a place in the standings, exact place, and best record (a tie at the top pays every team in it). Your own team can't be bet to win fewer, finish worse, or finish 7th or lower.
 - Others see a week's bets after it closes. The commissioner sees them as they come in.
 
 Guests can look at the lines, build slips and parlays, and see the Leaders tab,

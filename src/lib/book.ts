@@ -45,6 +45,8 @@ export const WEEK_MARKETS = [
   'lowest_score',
   'closest_game',
   'upsets',
+  'h2h',
+  'best_loser',
 ] as const;
 /** "Pick a team" futures, plus the exact title matchup. */
 export const FUTURE_MARKETS = [
@@ -58,6 +60,8 @@ export const FUTURE_MARKETS = [
   'consolation',
   'mile',
 ] as const;
+/** Standings bets, settled when the regular season ends. */
+export const SEASON_MARKETS = ['season_wins', 'season_rank', 'season_finish', 'record_leader'] as const;
 /** Yes-or-no questions about the rest of the season. */
 export const SPECIAL_MARKETS = [
   'season_high',
@@ -72,6 +76,7 @@ export type Market =
   | (typeof GAME_EXTRA_MARKETS)[number]
   | (typeof WEEK_MARKETS)[number]
   | (typeof FUTURE_MARKETS)[number]
+  | (typeof SEASON_MARKETS)[number]
   | (typeof SPECIAL_MARKETS)[number];
 
 /** Score marks for the weekly props. Both are also in book.sql. */
@@ -112,6 +117,12 @@ export const MARKET_TITLES: Record<Market, string> = {
   lowest_score: 'Lowest score of the week',
   closest_game: 'Closest game of the week (points apart)',
   upsets: 'Underdogs that win',
+  h2h: 'Head to head',
+  best_loser: 'Highest-scoring loser',
+  season_wins: 'Regular-season wins',
+  season_rank: 'Final standing',
+  season_finish: 'Exact finish in the standings',
+  record_leader: 'Best regular-season record',
 };
 
 /** How far each alternate line sits from the main one, and the winning-margin cut points. Also in book.sql. */
@@ -270,7 +281,10 @@ export interface AdminPerson {
   logins: number;
   devices: number;
   locked: boolean;
+  /** Bets placed, not counting any the commissioner cancelled. */
   bets: number;
+  /** Of those, how many are still open. */
+  open: number;
 }
 
 /** Open single bets on one pick, summed. Never says who bet. */
@@ -460,7 +474,10 @@ function makeLine(
   implied: number,
   line: number | null = null,
 ): BoardLine {
-  const longest = (FUTURE_MARKETS as readonly string[]).includes(market) ? LONGEST_FUTURE_PRICE : LONGEST_PRICE;
+  const longest =
+    (FUTURE_MARKETS as readonly string[]).includes(market) || (SEASON_MARKETS as readonly string[]).includes(market)
+      ? LONGEST_FUTURE_PRICE
+      : LONGEST_PRICE;
   return { key: lineKey(market, gameId, pick), market, gameId, pick, line, price: americanOdds(implied, longest) };
 }
 
@@ -468,6 +485,8 @@ export interface WeekOutlook {
   /** Chance each team has the week's highest and lowest score. */
   top: Record<string, number>;
   low: Record<string, number>;
+  /** Chance each team is the week's highest-scoring loser. */
+  loser: Record<string, number>;
   bestLine: number;
   bestOver: number;
   nailbiter: number;
@@ -505,6 +524,7 @@ export function simulateWeek(
   const rng = new Rng(DEFAULT_SEED, `book-week-${week}`);
   const top = new Float64Array(sides.length);
   const low = new Float64Array(sides.length);
+  const loser = new Float64Array(sides.length);
   const best = new Float64Array(draws);
   const sum = new Float64Array(draws);
   const floor = new Float64Array(draws);
@@ -532,6 +552,7 @@ export function simulateWeek(
     sum[d] = total;
     if (score[hi] >= BIG_SCORE) bigScore++;
     if (score[hi] > record) newHigh++;
+    let bestLoser = -1;
     let tight = false;
     let hardLuck = false;
     let closest = Infinity;
@@ -541,10 +562,13 @@ export function simulateWeek(
       if (apart < NAILBITER_MARGIN) tight = true;
       if (Math.min(score[i], score[i + 1]) >= BIG_LOSS) hardLuck = true;
       closest = Math.min(closest, apart);
+      const down = score[i] < score[i + 1] ? i : i + 1;
+      if (bestLoser < 0 || score[down] > score[bestLoser]) bestLoser = down;
       // The underdog is the side the model expects to score less.
       const dog = sides[i].expectedFinal < sides[i + 1].expectedFinal ? i : i + 1;
       if (score[dog] > score[dog === i ? i + 1 : i]) upsets++;
     }
+    loser[bestLoser]++;
     gap[d] = closest;
     upset[d] = upsets;
     if (tight) close++;
@@ -574,6 +598,7 @@ export function simulateWeek(
   return {
     top: share(top),
     low: share(low),
+    loser: share(loser),
     bestLine,
     bestOver: above / draws,
     nailbiter: close / draws,
@@ -636,7 +661,7 @@ function yesOnly(market: Market, p: number, line: number | null = null): BoardLi
 /** One side of an extra bet on a game, priced like a game line. Left off if too short or too long a price. */
 function extraLine(
   market: Market,
-  gameId: string,
+  gameId: string | null,
   pick: string,
   p: number,
   line: number | null,
@@ -750,6 +775,11 @@ export function buildBoard(
     lines.push(...twoWay('loses_150', ['yes', 'no'], bigLoss, null));
     // Rare big scores: take the higher of the model and the record book.
     const perScore = (past.bigScores + 0.5) / (past.count + 1);
+    // The highest score among the teams that lose, trusting the model half as much as an even split.
+    for (const id of teams) {
+      lines.push(makeLine('best_loser', null, id, scorerImplied('best_loser', outlook.loser[id], teams.length)));
+    }
+    lines.push(...headToHead(upcoming, models));
     lines.push(...yesOnly('two_hundred', Math.max(outlook.bigScore, 1 - (1 - perScore) ** teams.length)));
     if (past.count) {
       lines.push(...yesOnly('week_high', Math.max(outlook.newHigh, recordChance(past.count, teams.length)), past.high));
@@ -793,6 +823,7 @@ export function buildBoard(
       lines.push(makeLine(market, null, id, implied));
     }
   }
+  if (regularLeft) lines.push(...seasonLines(sim));
   if (!titleGameSet) {
     for (const final of season.finals.slice(0, MATCHUPS_OFFERED)) {
       const implied = futureImplied(final.p);
@@ -802,6 +833,83 @@ export function buildBoard(
     }
   }
   return lines;
+}
+
+/** Every ordered pair of teams playing this week: the first outscores the second. A tie is a push. */
+export function headToHead(games: readonly Game[], models: Record<string, GameModel>): BoardLine[] {
+  const sides = games.flatMap((g) => [
+    { id: g.teamAId, ...models[g.id].a },
+    { id: g.teamBId, ...models[g.id].b },
+  ]);
+  const out: BoardLine[] = [];
+  for (const x of sides) {
+    for (const y of sides) {
+      if (x.id === y.id) continue;
+      const sd = Math.hypot(x.sigmaRem, y.sigmaRem) || 1e-9;
+      const p = normalCdf((x.expectedFinal - y.expectedFinal) / sd);
+      out.push(...extraLine('h2h', null, `${x.id}|${y.id}`, p, null));
+    }
+  }
+  return out;
+}
+
+/** Odds that a regular-season record or standing lands over a half-point line, a push taken out. */
+function overUnder(chances: readonly number[], line: number): number {
+  let over = 0;
+  let under = 0;
+  chances.forEach((c, value) => {
+    if (value > line) over += c;
+    else if (value < line) under += c;
+  });
+  return over + under > 0 ? over / (over + under) : 0.5;
+}
+
+/** The half point that splits a spread of outcomes closest to even. */
+function middleLine(chances: readonly number[]): number {
+  let best = 0.5;
+  let gap = Infinity;
+  for (let k = 0; k < chances.length - 1; k++) {
+    const miss = Math.abs(overUnder(chances, k + 0.5) - 0.5);
+    if (miss < gap) {
+      gap = miss;
+      best = k + 0.5;
+    }
+  }
+  return best;
+}
+
+/** Standings bets from the season simulation. Left off once the regular season is over. */
+function seasonLines(sim: SimulationResult): BoardLine[] {
+  const out: BoardLine[] = [];
+  for (const [id, team] of Object.entries(sim.teams)) {
+    // Wins are kept in half-wins, so a tie is half a win. Seven and a half wins is a push on a 7.5 line.
+    const byWins = team.halfWins.filter((_, h) => h % 2 === 0);
+    const winLine = middleLine(byWins);
+    const overWins = overUnder(byWins, winLine);
+    out.push(...twoWay('season_wins', [`${id}|over`, `${id}|under`], overWins, winLine));
+
+    // Place 1 is the top of the standings. Over means a worse place than the line.
+    const places = [0, ...team.seeds];
+    const rankLine = middleLine(places);
+    const worse = overUnder(places, rankLine);
+    out.push(...twoWay('season_rank', [`${id}|over`, `${id}|under`], worse, rankLine));
+
+    // Exact spot: only the likeliest few, and only the "yes" side.
+    const likely = team.seeds
+      .map((p, r) => ({ place: r + 1, p }))
+      .filter((x) => x.p >= 0.04)
+      .sort((x, y) => y.p - x.p)
+      .slice(0, 3);
+    for (const { place, p } of likely) {
+      const implied = futureImplied(p);
+      if (implied <= MAX_PROP_IMPLIED) out.push(makeLine('season_finish', null, `${id}|${place}`, implied));
+    }
+  }
+  for (const [id, p] of Object.entries(sim.season.recordLeader)) {
+    const implied = futureImplied(Math.min(p, 0.999));
+    if (p > 0 && implied <= MAX_PROP_IMPLIED) out.push(makeLine('record_leader', null, id, implied));
+  }
+  return out;
 }
 
 const isGameLine = (market: Market | 'parlay'): boolean =>
@@ -831,7 +939,17 @@ export function alreadyStaked(bets: readonly Bet[], line: BoardLine, week: numbe
       // The limit on a game's extra bets is separate from its spread, total and moneyline.
       if (line.gameId) return b.gameId === line.gameId && isGameLine(b.market) === isGameLine(line.market);
       if (b.market !== line.market) return false;
-      if (line.market === 'top_scorer' || line.market === 'low_scorer') return b.week === week && b.pick === line.pick;
+      if (line.market === 'top_scorer' || line.market === 'low_scorer' || line.market === 'best_loser') {
+        return b.week === week && b.pick === line.pick;
+      }
+      // Either order of the same two teams is one limit.
+      if (line.market === 'h2h') {
+        return b.week === week && b.pick.split('|').sort().join('|') === line.pick.split('|').sort().join('|');
+      }
+      // A team's wins, final standing and exact finish each share one limit across both sides.
+      if (line.market === 'season_wins' || line.market === 'season_rank' || line.market === 'season_finish') {
+        return b.pick.split('|')[0] === line.pick.split('|')[0];
+      }
       if (weekly) return b.week === week;
       // A new record makes a new question.
       if (line.market === 'season_high') return b.line === line.line;
@@ -881,7 +999,16 @@ export function blockedReason(
     // Your lineup moves the spread, the margin and the total, so only your moneyline is open.
     return line.market === 'moneyline' && line.pick === me ? null : OWN_GAME;
   }
-  if ((line.market === 'mile' || line.market === 'low_scorer') && line.pick === me) return OWN;
+  if ((line.market === 'mile' || line.market === 'low_scorer' || line.market === 'best_loser') && line.pick === me) {
+    return OWN;
+  }
+  if (line.market === 'h2h' && line.pick.split('|')[1] === me) return OWN;
+  const [team, side] = line.pick.split('|');
+  if (team === me) {
+    if (line.market === 'season_wins' && side === 'under') return OWN;
+    if (line.market === 'season_rank' && side === 'over') return OWN;
+    if (line.market === 'season_finish' && Number(side) > 6) return OWN;
+  }
   const seed = currentSeed(games, me);
   const againstSeed =
     (line.market === 'top_seed_title' && line.pick === 'no' && seed === 1) ||
@@ -903,6 +1030,13 @@ export const parlayRoom = (bets: readonly Bet[], week: number, settings: BookSet
 /** What a winning bet returns, stake included, to the cent. */
 export function winReturn(stake: number, price: number): number {
   return Math.round((stake + (price > 0 ? (stake * price) / 100 : (stake * 100) / -price)) * 100) / 100;
+}
+
+/** 1st, 2nd, 3rd, 4th... */
+export function ordinal(n: number): string {
+  const rest = n % 100;
+  if (rest >= 11 && rest <= 13) return `${n}th`;
+  return `${n}${['th', 'st', 'nd', 'rd'][n % 10 > 3 ? 0 : n % 10]}`;
 }
 
 /** A bet in plain words: what was taken, and where. */
@@ -975,7 +1109,28 @@ export function describeBet(
       return { title: bet.pick.split('|').map(name).join(' vs '), detail: title };
     case 'top_scorer':
     case 'low_scorer':
+    case 'best_loser':
       return { title: name(bet.pick), detail: `Week ${week} · ${title}` };
+    case 'h2h': {
+      const [first, second] = bet.pick.split('|');
+      return { title: `${name(first)} outscores ${name(second)}`, detail: `Week ${week} · ${title}` };
+    }
+    case 'season_wins': {
+      const [team, way] = bet.pick.split('|');
+      return { title: `${name(team)} ${way === 'over' ? 'over' : 'under'} ${bet.line} wins`, detail: 'Regular season' };
+    }
+    case 'season_rank': {
+      const [team, way] = bet.pick.split('|');
+      const spot = Math.ceil(bet.line ?? 0);
+      return {
+        title: way === 'over' ? `${name(team)} finishes ${ordinal(spot)} or worse` : `${name(team)} finishes ${ordinal(spot - 1)} or better`,
+        detail: 'Regular-season standing',
+      };
+    }
+    case 'season_finish': {
+      const [team, place] = bet.pick.split('|');
+      return { title: `${name(team)} finishes ${ordinal(Number(place))}`, detail: 'Regular-season standing' };
+    }
     default:
       return { title: name(bet.pick), detail: title };
   }

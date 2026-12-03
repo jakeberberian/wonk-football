@@ -1,8 +1,16 @@
 'use client';
 
-import { useState } from 'react';
+import { useState, type ReactNode } from 'react';
 import type { Reply } from '../../hooks/useBook';
-import { WEEK_MARKETS, type BoardChanges, type BookState } from '../../lib/book';
+import {
+  FUTURE_MARKETS,
+  SEASON_MARKETS,
+  SPECIAL_MARKETS,
+  WEEK_MARKETS,
+  type BoardChanges,
+  type BoardLine,
+  type BookState,
+} from '../../lib/book';
 import type { Game } from '../../lib/types';
 import { Segmented, type TeamLookup } from '../ui';
 import { BetFact, needsLines, People, PRIMARY, WhatMoved, type Act } from './Account';
@@ -10,9 +18,20 @@ import { Bookmaker } from './Bookmaker';
 import { ExposurePage } from './Exposure';
 import { Prices } from './Prices';
 
-type Section = 'overview' | 'exposure' | 'bets' | 'lines' | 'people';
+type Section = 'bets' | 'lines' | 'people';
 
-/** The commissioner's workspace: the book at a glance, what it could lose, every bet, the lines, and the people. */
+/** A fold-out whose contents load only once it is opened. */
+function Fold({ title, id, children }: { title: string; id: string; children: ReactNode }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <details {...({ [`data-${id}`]: '' } as Record<string, string>)} onToggle={(e: { currentTarget: { open: boolean } }) => setOpen(e.currentTarget.open)}>
+      <summary className="min-h-10 cursor-pointer py-2 text-sm font-bold">{title}</summary>
+      {open && <div className="pt-2">{children}</div>}
+    </details>
+  );
+}
+
+/** The commissioner's workspace: every bet, and the lines. */
 export function BetManager({
   state,
   teams,
@@ -35,7 +54,7 @@ export function BetManager({
   rosterAsOf: string | null;
 }) {
   // With no lines up yet, start where the work is, and stay there after posting.
-  const [section, setChosen] = useState<Section>(() => (needsLines(state) ? 'lines' : 'overview'));
+  const [section, setChosen] = useState<Section>(() => (needsLines(state) ? 'lines' : 'bets'));
 
   return (
     <div className="space-y-4" data-bet-manager>
@@ -45,15 +64,11 @@ export function BetManager({
         onChange={setChosen}
         compact
         options={[
-          { value: 'overview', label: 'Overview' },
-          { value: 'exposure', label: 'Exposure' },
           { value: 'bets', label: 'Bets' },
           { value: 'lines', label: needsLines(state) ? 'Lines •' : 'Lines' },
           { value: 'people', label: 'People' },
         ]}
       />
-      {section === 'overview' && <Bookmaker state={state} games={games} teams={teams} act={act} />}
-      {section === 'exposure' && <ExposurePage state={state} teams={teams} games={games} act={act} />}
       {section === 'bets' && <BetFact act={act} teams={teams} games={games} />}
       {section === 'lines' && (
         <Lines
@@ -103,11 +118,17 @@ function Lines({
           <WhatMoved changes={changes} />
         </details>
       )}
+      <TakeDown state={state} teams={teams} games={games} act={act} />
       <Prices state={state} teams={teams} games={games} act={act} />
+      <Fold title="Book overview" id="overview-details">
+        <Bookmaker state={state} games={games} teams={teams} act={act} />
+      </Fold>
+      <Fold title="Exposure" id="exposure-details">
+        <ExposurePage state={state} teams={teams} games={games} act={act} />
+      </Fold>
       <details data-controls>
         <summary className="min-h-10 cursor-pointer py-2 text-sm font-bold">Controls</summary>
         <div className="space-y-5 pt-2">
-          <HoldGames state={state} teams={teams} games={games} act={act} />
           <BoostSetup state={state} act={act} />
           <LineRules state={state} act={act} />
         </div>
@@ -226,8 +247,33 @@ function rosterAge(asOf: string | null): { asOf: string | null; label: string; t
   };
 }
 
-/** Take a whole game (or the weekly props) down in one tap, for injury news or a late lineup change. */
-function HoldGames({
+/** Short names for the season-long markets. */
+const PILLS: Record<string, string> = {
+  champion: 'Champion',
+  final: 'Title game',
+  matchup: 'Matchup',
+  playoffs: 'Playoffs',
+  top_seed: '#1 seed',
+  bye: 'Bye',
+  points_leader: 'Points',
+  consolation: 'Consolation',
+  mile: 'Mile',
+  season_wins: 'Win totals',
+  season_rank: 'Standing',
+  season_finish: 'Exact finish',
+  record_leader: 'Best record',
+  specials: 'Specials',
+};
+
+interface Group {
+  id: string;
+  kind: 'game' | 'week' | 'market';
+  label: string;
+  lines: BoardLine[];
+}
+
+/** Every game, the weekly props and each season-long market, down or back up in one tap. */
+function TakeDown({
   state,
   teams,
   games,
@@ -239,48 +285,111 @@ function HoldGames({
   act: Act;
 }) {
   const board = state.board;
-  const held = state.settings.risk?.holdGames ?? [];
+  const heldGames = state.settings.risk?.holdGames ?? [];
+  const heldLines = state.settings.risk?.hold ?? [];
   const [error, setError] = useState('');
   if (!board || board.stale) return null;
-  const ids = [...new Set(board.lines.map((l) => l.gameId).filter((id): id is string => id !== null))];
-  const rows = [
+
+  const isWeekly = (l: BoardLine) => l.gameId === null && (WEEK_MARKETS as readonly string[]).includes(l.market);
+  const groups: Group[] = [
     ...games
-      .filter((g) => ids.includes(g.id))
-      .map((g) => ({ id: g.id, label: `${teams[g.teamAId].name} vs ${teams[g.teamBId].name}` })),
-    ...(board.lines.some((l) => l.gameId === null && (WEEK_MARKETS as readonly string[]).includes(l.market))
-      ? [{ id: 'week', label: 'Weekly props' }]
+      .filter((g) => board.lines.some((l) => l.gameId === g.id))
+      .map<Group>((g) => ({
+        id: g.id,
+        kind: 'game',
+        label: `${teams[g.teamAId].name} vs ${teams[g.teamBId].name}`,
+        lines: board.lines.filter((l) => l.gameId === g.id),
+      })),
+    ...(board.lines.some(isWeekly)
+      ? [{ id: 'week', kind: 'week' as const, label: 'Weekly props', lines: board.lines.filter(isWeekly) }]
       : []),
   ];
-  if (!rows.length) return null;
-  const toggle = async (id: string) => {
-    const next = held.includes(id) ? held.filter((x) => x !== id) : [...held, id];
-    const reply = await act('riskset', { holdGames: next });
+  const seasonKinds: string[] = [...FUTURE_MARKETS, ...SEASON_MARKETS, 'specials'];
+  const seasonGroups = seasonKinds.flatMap<Group>((m) => {
+    const lines = board.lines.filter((l) =>
+      m === 'specials' ? (SPECIAL_MARKETS as readonly string[]).includes(l.market) : l.gameId === null && l.market === m,
+    );
+    return lines.length ? [{ id: m, kind: 'market', label: PILLS[m], lines }] : [];
+  });
+
+  const down = (g: Group) =>
+    g.kind === 'market' ? g.lines.every((l) => heldLines.includes(l.key)) : heldGames.includes(g.id);
+  const full = (g: Group) => !down(g) && g.lines.some((l) => l.suspended);
+  const near = (g: Group) => !down(g) && !full(g) && g.lines.some((l) => l.room !== undefined);
+  const everything = [...groups, ...seasonGroups];
+  const allDown = everything.length > 0 && everything.every(down);
+
+  const send = async (payload: { holdGames?: string[]; hold?: string[] }) => {
+    const reply = await act('riskset', payload);
     setError(reply.error ?? '');
   };
+  const toggle = (g: Group) => {
+    if (g.kind === 'market') {
+      const keys = g.lines.map((l) => l.key);
+      return send({ hold: down(g) ? heldLines.filter((k) => !keys.includes(k)) : [...new Set([...heldLines, ...keys])] });
+    }
+    return send({ holdGames: down(g) ? heldGames.filter((x) => x !== g.id) : [...heldGames, g.id] });
+  };
+  const everyone = () => {
+    if (allDown) {
+      const keys = new Set(seasonGroups.flatMap((g) => g.lines.map((l) => l.key)));
+      return send({ holdGames: heldGames.filter((x) => !groups.some((g) => g.id === x)), hold: heldLines.filter((k) => !keys.has(k)) });
+    }
+    return send({
+      holdGames: [...new Set([...heldGames, ...groups.map((g) => g.id)])],
+      hold: [...new Set([...heldLines, ...seasonGroups.flatMap((g) => g.lines.map((l) => l.key))])],
+    });
+  };
+  const note = (g: Group) => (down(g) ? 'Down' : full(g) ? 'Full' : near(g) ? 'Near limit' : `${g.lines.length} lines`);
+  const tone = (g: Group) =>
+    down(g) ? 'border-bad text-bad' : full(g) || near(g) ? 'border-bye text-bye' : 'border-line text-ink';
+
   return (
-    <section data-hold-games aria-label="Take a game down">
-      <h3 className="text-sm font-bold">Take a game down</h3>
-      <p className="text-xs text-muted">Pulls every line in the game until you put it back. Placed bets stand.</p>
-      <ul className="mt-1">
-        {rows.map((r) => {
-          const down = held.includes(r.id);
-          return (
-            <li key={r.id} className="flex items-center justify-between gap-3 border-t border-line py-2">
-              <span className="min-w-0 text-sm font-semibold">{r.label}</span>
-              <button
-                type="button"
-                aria-pressed={down}
-                data-hold-game={r.id}
-                onClick={() => void toggle(r.id)}
-                className={`min-h-10 shrink-0 rounded-full border px-4 text-sm font-bold ${down ? 'border-bad text-bad' : 'border-line text-muted'}`}
-              >
-                {down ? 'Put back' : 'Take down'}
-              </button>
-            </li>
-          );
-        })}
-      </ul>
-      {error && <p className="text-sm font-semibold text-bad">{error}</p>}
+    <section data-hold-games aria-label="Take lines down">
+      <div className="flex items-center justify-between gap-3">
+        <h3 className="text-sm font-bold">Take down</h3>
+        <button
+          type="button"
+          data-hold-all
+          aria-pressed={allDown}
+          onClick={() => void everyone()}
+          className="min-h-9 rounded-full border border-line px-3 text-xs font-bold text-muted"
+        >
+          {allDown ? 'Put everything back' : 'Take everything down'}
+        </button>
+      </div>
+      <div className="mt-2 grid grid-cols-2 gap-2">
+        {groups.map((g) => (
+          <button
+            key={g.id}
+            type="button"
+            aria-pressed={down(g)}
+            data-hold-game={g.id}
+            onClick={() => void toggle(g)}
+            className={`flex min-h-12 flex-col items-start justify-center rounded-lg border px-3 text-left ${tone(g)}`}
+          >
+            <span className="line-clamp-2 text-sm font-semibold leading-tight">{g.label}</span>
+            <span className="text-xs">{note(g)}</span>
+          </button>
+        ))}
+      </div>
+      <div className="mt-2 flex flex-wrap gap-2" data-hold-markets>
+        {seasonGroups.map((g) => (
+          <button
+            key={g.id}
+            type="button"
+            aria-pressed={down(g)}
+            data-hold-market={g.id}
+            title={note(g)}
+            onClick={() => void toggle(g)}
+            className={`min-h-9 rounded-full border px-3 text-sm font-semibold ${tone(g)}`}
+          >
+            {g.label}
+            {down(g) ? ' · down' : full(g) ? ' · full' : ''}
+          </button>
+        ))}
+      </div>
+      {error && <p className="mt-1 text-sm font-semibold text-bad">{error}</p>}
     </section>
   );
 }

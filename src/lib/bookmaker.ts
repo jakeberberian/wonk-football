@@ -64,6 +64,11 @@ export function poolKey(market: Market, gameId: string | null, pick: string, lin
   if (market === 'alt_spread' || market === 'alt_total') return `${market}:${gameId ?? ''}:${pick}`;
   if (market === 'team_total') return `${market}:${gameId ?? ''}:${pick.split('|')[0]}`;
   if (market === 'margin') return `${market}:${gameId ?? ''}`;
+  // Either order of two teams is one pool, and everything on one team's season line is one.
+  if (market === 'h2h') return `${market}:${pick.split('|').sort().join('|')}`;
+  if (market === 'season_wins' || market === 'season_rank' || market === 'season_finish') {
+    return `${market}:${pick.split('|')[0]}`;
+  }
   return market;
 }
 

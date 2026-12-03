@@ -88,7 +88,7 @@ export function Prices({
         const list = shown.filter((r) => r.section === section.id);
         if (!list.length) return null;
         return (
-          <details key={section.id} open={show === 'moved' || section.id === 'games'} data-prices-section={section.id}>
+          <details key={section.id} open={show === 'moved'} data-prices-section={section.id}>
             <summary className="min-h-10 cursor-pointer py-2 text-sm font-semibold text-muted">
               {section.title} · {list.length}
             </summary>

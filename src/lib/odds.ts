@@ -65,7 +65,7 @@ export const futureImplied = (p: number): number => shade(p, CURVES.future);
  * back-test the model did a little better than guessing on the highest scorer
  * and no better than guessing on the lowest.
  */
-export const SCORER_TRUST = { top_scorer: 0.7, low_scorer: 0.4 } as const;
+export const SCORER_TRUST = { top_scorer: 0.7, low_scorer: 0.4, best_loser: 0.5 } as const;
 
 export function scorerImplied(market: keyof typeof SCORER_TRUST, p: number, field: number): number {
   const trust = SCORER_TRUST[market];
@@ -97,17 +97,28 @@ export function americanOdds(p: number, longest = LONGEST_PRICE): number {
 }
 
 /**
- * Parlays: two or three game lines from different matchups. The legs' payouts
+ * Parlays: two to five game lines from different matchups. The legs' payouts
  * are multiplied, then the book keeps a margin of that payout: 20% with two legs,
- * 30% with three, and 5 points more each time the payout doubles past 4x, up to
- * 50%. At -120 a leg that is about +165 for two (fair is +300) and +310 for
- * three (fair is +700). Also in book.sql.
+ * 30% with three, 40% with four, 50% with five, and 5 points more each time the
+ * payout doubles past 4x, up to 65%. At -120 a leg that is about +165 for two
+ * (fair is +300) and +310 for three (fair is +700). Also in book.sql.
  */
-export const PARLAY = { minLegs: 2, maxLegs: 3, baseMargin: { 2: 0.2, 3: 0.3 }, longShotStep: 0.05, maxMargin: 0.5, startsAt: 4 } as const;
+export const PARLAY = {
+  minLegs: 2,
+  maxLegs: 5,
+  baseMargin: { 2: 0.2, 3: 0.3, 4: 0.4, 5: 0.5 },
+  longShotStep: 0.05,
+  maxMargin: 0.65,
+  startsAt: 4,
+} as const;
 
 /** The share of a parlay's multiplied payout the book keeps. */
 export const parlayMargin = (product: number, legs: number): number =>
-  Math.min(PARLAY.maxMargin, (legs === 2 ? PARLAY.baseMargin[2] : PARLAY.baseMargin[3]) + PARLAY.longShotStep * Math.max(0, Math.log(product / PARLAY.startsAt) / Math.log(2)));
+  Math.min(
+    PARLAY.maxMargin,
+    PARLAY.baseMargin[Math.min(5, Math.max(2, legs)) as 2 | 3 | 4 | 5] +
+      PARLAY.longShotStep * Math.max(0, Math.log(product / PARLAY.startsAt) / Math.log(2)),
+  );
 
 /** What $1 returns at a price, stake included. */
 export const decimalOdds = (price: number): number => (price > 0 ? 1 + price / 100 : 1 + 100 / -price);

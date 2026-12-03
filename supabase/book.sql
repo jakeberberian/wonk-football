@@ -203,9 +203,10 @@ alter table public.book_bets
   add column if not exists cashout_margin numeric(5, 4);
 
 -- The price of a parlay, or null if it isn't allowed. Same rules as parlayPrice()
--- in src/lib/odds.ts: two or three legs, the legs' payouts multiplied, then the
+-- in src/lib/odds.ts: two to five legs, the legs' payouts multiplied, then the
 -- book keeps a margin of the multiplied payout: 20% with two legs, 30% with
--- three, and 5 points more each time the payout doubles past 4x, up to 50%.
+-- three, 40% with four, 50% with five, and 5 points more each time the payout
+-- doubles past 4x, up to 65%.
 -- Rounded toward the house,
 -- +2500 at the longest.
 create or replace function public.book_parlay_price(prices int[]) returns int
@@ -222,12 +223,12 @@ declare
   step int;
   result int;
 begin
-  if legs is null or legs < 2 or legs > 3 then return null; end if;
+  if legs is null or legs < 2 or legs > 5 then return null; end if;
   foreach p in array prices loop
     product := product * public.book_decimal(p)::double precision;
     best := greatest(best, public.book_decimal(p)::double precision);
   end loop;
-  margin := least(0.50, case legs when 2 then 0.20 else 0.30 end + 0.05 * greatest(0, ln(product / 4) / ln(2::double precision)));
+  margin := least(0.65, case legs when 2 then 0.20 when 3 then 0.30 when 4 then 0.40 else 0.50 end + 0.05 * greatest(0, ln(product / 4) / ln(2::double precision)));
   paid := product * (1 - margin);
   if paid <= 1 then return null; end if;
   raw := case when paid >= 2 then (paid - 1) * 100 else -100 / (paid - 1) end;
@@ -277,10 +278,29 @@ begin
   end if;
 
   if b.market in ('top_scorer', 'low_scorer', 'best_score', 'nailbiter', 'two_hundred', 'loses_150', 'week_high',
-                  'week_points', 'lowest_score', 'closest_game', 'upsets') then
+                  'week_points', 'lowest_score', 'closest_game', 'upsets', 'h2h', 'best_loser') then
     select game_ids into ids from book_boards where id = b.board_id;
     select count(*) filter (where status <> 'final') into pending from games where id = any (ids);
     if pending > 0 then return 'open'; end if;
+    -- Head to head: the first team outscores the second. A tie is a push, and so is a team that didn't play.
+    if b.market = 'h2h' then
+      select max(s.pts) filter (where s.t = split_part(b.pick, '|', 1))
+           - max(s.pts) filter (where s.t = split_part(b.pick, '|', 2)) into mine
+        from games x cross join lateral (values (x.team_a, x.score_a), (x.team_b, x.score_b)) s (t, pts)
+        where x.id = any (ids);
+      if mine is null or mine = 0 then return 'void'; end if;
+      return case when mine > 0 then 'won' else 'lost' end;
+    end if;
+    -- The highest score among the teams that lost. A tie for it pays every team in the tie.
+    if b.market = 'best_loser' then
+      select case when x.team_a = b.pick and x.score_a < x.score_b then x.score_a
+                  when x.team_b = b.pick and x.score_b < x.score_a then x.score_b end into mine
+        from games x where x.id = any (ids) and b.pick in (x.team_a, x.team_b);
+      if not found then return 'void'; end if;
+      if mine is null then return 'lost'; end if;
+      return case when mine = (select max(least(x.score_a, x.score_b)) from games x
+                               where x.id = any (ids) and x.score_a <> x.score_b) then 'won' else 'lost' end;
+    end if;
     select max(s.pts), min(s.pts) into best, worst
       from games x cross join lateral (values (x.score_a), (x.score_b)) s (pts)
       where x.id = any (ids);
@@ -338,8 +358,25 @@ begin
   end if;
 
   -- Decided when all 84 regular-season games are final.
-  if b.market in ('playoffs', 'bye', 'top_seed', 'points_leader', 'cut_on_points', 'eight_wins_out') then
+  if b.market in ('playoffs', 'bye', 'top_seed', 'points_leader', 'cut_on_points', 'eight_wins_out',
+                  'season_wins', 'season_rank', 'season_finish', 'record_leader') then
     if (select count(*) from games where week <= 14 and status = 'final') < 84 then return 'open'; end if;
+    -- Standings bets: wins (a tie is half a win), place in the standings, exact place, best record.
+    if b.market in ('season_wins', 'season_rank') then
+      select case when b.market = 'season_wins' then s.half_wins / 2.0 else s.place end into mine
+        from book_standings() s where s.team = split_part(b.pick, '|', 1);
+      if mine is null or mine = b.line then return 'void'; end if;
+      return case when (mine > b.line) = (split_part(b.pick, '|', 2) = 'over') then 'won' else 'lost' end;
+    end if;
+    if b.market = 'season_finish' then
+      select s.place into seed from book_standings() s where s.team = split_part(b.pick, '|', 1);
+      return case when seed = split_part(b.pick, '|', 2)::int then 'won' else 'lost' end;
+    end if;
+    if b.market = 'record_leader' then
+      happened := (select s.half_wins from book_standings() s where s.team = b.pick)
+                = (select max(s.half_wins) from book_standings() s);
+      return case when happened then 'won' else 'lost' end;
+    end if;
     if b.market = 'cut_on_points' then
       happened := (select half_wins from book_standings() where place = 6)
                 = (select half_wins from book_standings() where place = 7);
@@ -498,7 +535,8 @@ begin
     line := (entry ->> 'line')::numeric;
     if m is null or pick is null or price is null or price <> trunc(price) or abs(price) not between 100 and 10000
        or price > 2500 + 7500 * (m = any (array['champion', 'final', 'matchup', 'playoffs', 'top_seed', 'bye',
-                                                'points_leader', 'consolation', 'mile']))::int
+                                                'points_leader', 'consolation', 'mile', 'season_wins', 'season_rank',
+                                                'season_finish', 'record_leader']))::int
        or entry ->> 'key' is distinct from concat(m, ':', coalesce(gid, ''), ':', pick)
        or (entry ->> 'key') = any (seen) then
       return jsonb_build_object('error', 'A line is malformed.');
@@ -527,7 +565,7 @@ begin
         return jsonb_build_object('error', 'A game extra line is malformed.');
       end if;
     elsif m in ('champion', 'final', 'playoffs', 'top_seed', 'bye', 'points_leader', 'consolation', 'mile',
-                'top_scorer', 'low_scorer') then
+                'top_scorer', 'low_scorer', 'best_loser', 'record_leader') then
       if gid is not null or line is not null or not exists (select 1 from teams where id = pick) then
         return jsonb_build_object('error', 'A team line is malformed.');
       end if;
@@ -536,6 +574,24 @@ begin
          or split_part(pick, '|', 1) >= split_part(pick, '|', 2)
          or (select count(*) from teams where id in (split_part(pick, '|', 1), split_part(pick, '|', 2))) <> 2 then
         return jsonb_build_object('error', 'A matchup line is malformed.');
+      end if;
+    elsif m = 'h2h' then
+      if gid is not null or line is not null or pick !~ '^[^|]+[|][^|]+$'
+         or split_part(pick, '|', 1) = split_part(pick, '|', 2)
+         or (select count(distinct v.t) from games x cross join lateral (values (x.team_a), (x.team_b)) v (t)
+             where x.id = any (ids) and v.t in (split_part(pick, '|', 1), split_part(pick, '|', 2))) <> 2 then
+        return jsonb_build_object('error', 'A head-to-head line is malformed.');
+      end if;
+    elsif m in ('season_wins', 'season_rank') then
+      if gid is not null or line is null or abs(line - trunc(line)) <> 0.5
+         or pick !~ '^[^|]+[|](over|under)$'
+         or not exists (select 1 from teams where id = split_part(pick, '|', 1)) then
+        return jsonb_build_object('error', 'A standings line is malformed.');
+      end if;
+    elsif m = 'season_finish' then
+      if gid is not null or line is not null or pick !~ '^[^|]+[|]([1-9]|1[0-2])$'
+         or not exists (select 1 from teams where id = split_part(pick, '|', 1)) then
+        return jsonb_build_object('error', 'An exact-finish line is malformed.');
       end if;
     elsif m in ('best_score', 'week_points', 'lowest_score', 'closest_game', 'upsets') then
       if gid is not null or pick not in ('over', 'under') or line is null or abs(line - trunc(line)) <> 0.5 then
@@ -609,7 +665,7 @@ language sql stable set search_path = public, extensions as $$
       and (b.week = p_week or b.market not in ('moneyline', 'spread', 'total', 'top_scorer', 'low_scorer',
                                                'best_score', 'nailbiter', 'two_hundred', 'loses_150', 'week_high',
                                                'team_total', 'alt_spread', 'alt_total', 'margin', 'week_points',
-                                               'lowest_score', 'closest_game', 'upsets'))
+                                               'lowest_score', 'closest_game', 'upsets', 'h2h', 'best_loser'))
       and public.book_result(b) = 'open'
     group by l.o
   ),
@@ -689,7 +745,8 @@ declare
   wait numeric := coalesce((cfg ->> 'minAgeMinutes')::numeric, 5);
   weekly constant text[] := array['moneyline', 'spread', 'total', 'top_scorer', 'low_scorer', 'best_score',
                                   'nailbiter', 'two_hundred', 'loses_150', 'week_high', 'team_total', 'alt_spread',
-                                  'alt_total', 'margin', 'week_points', 'lowest_score', 'closest_game', 'upsets'];
+                                  'alt_total', 'margin', 'week_points', 'lowest_score', 'closest_game', 'upsets', 'h2h',
+                                  'best_loser'];
   positions jsonb;
   pos jsonb;
   cur jsonb;
@@ -780,6 +837,10 @@ language sql immutable as $$
     when m in ('alt_spread', 'alt_total') then m || ':' || coalesce(g, '') || ':' || pk
     when m = 'team_total' then m || ':' || coalesce(g, '') || ':' || split_part(pk, '|', 1)
     when m in ('playoffs', 'bye', 'final') then m || ':' || pk
+    -- Either order of two teams is one pool, and everything on one team's standing is one.
+    when m = 'h2h' then m || ':' || least(split_part(pk, '|', 1), split_part(pk, '|', 2))
+                         || '|' || greatest(split_part(pk, '|', 1), split_part(pk, '|', 2))
+    when m in ('season_wins', 'season_rank', 'season_finish') then m || ':' || split_part(pk, '|', 1)
     when m = 'season_high' then m || ':' || coalesce(ln::text, '')
     else m end;
 $$;
@@ -827,7 +888,7 @@ begin
         and (b.week = p_week or b.market not in ('moneyline', 'spread', 'total', 'top_scorer', 'low_scorer',
                                                  'best_score', 'nailbiter', 'two_hundred', 'loses_150', 'week_high',
                                                  'team_total', 'alt_spread', 'alt_total', 'margin', 'week_points',
-                                                 'lowest_score', 'closest_game', 'upsets'))
+                                                 'lowest_score', 'closest_game', 'upsets', 'h2h', 'best_loser'))
         and book_result(b) = 'open'
     ),
     gh as (
@@ -876,7 +937,7 @@ begin
          or coalesce((rk -> 'holdGames') @> to_jsonb(e ->> 'gameId'), false)
          or (coalesce((rk -> 'holdGames') @> '"week"'::jsonb, false) and (e ->> 'gameId') is null
              and m in ('top_scorer', 'low_scorer', 'best_score', 'nailbiter', 'two_hundred', 'loses_150',
-                       'week_high', 'week_points', 'lowest_score', 'closest_game', 'upsets'))) as held,
+                       'week_high', 'week_points', 'lowest_score', 'closest_game', 'upsets', 'h2h', 'best_loser'))) as held,
         coalesce((rk -> 'release') @> to_jsonb(k), false) as released
       from y
     ),
@@ -940,7 +1001,7 @@ language sql stable set search_path = public, extensions as $$
     case when cfg.on_ and (e ->> 'suspended') is null and (e ->> 'price')::int <= 1000
            and (e ->> 'market') in ('moneyline', 'spread', 'total', 'team_total', 'alt_spread', 'alt_total', 'margin',
              'top_scorer', 'low_scorer', 'best_score', 'nailbiter', 'two_hundred', 'loses_150',
-             'week_high', 'week_points', 'lowest_score', 'closest_game', 'upsets')
+             'week_high', 'week_points', 'lowest_score', 'closest_game', 'upsets', 'h2h', 'best_loser')
       then e || jsonb_build_object(
         'boostPrice', public.book_boost_price((e ->> 'price')::int, cfg.pct),
         'boostPct', cfg.pct, 'boostMax', cfg.max_stake)
@@ -1241,7 +1302,8 @@ begin
         'logins', coalesce(a.logins, 0),
         'devices', (select count(*) from book_sessions s where s.team_id = t.id),
         'locked', coalesce(a.locked_until > now(), false),
-        'bets', (select count(*) from book_bets b where b.team_id = t.id and not b.voided)
+        'bets', (select count(*) from book_bets b where b.team_id = t.id and not b.voided),
+        'open', (select count(*) from book_bets b where b.team_id = t.id and not b.voided and public.book_result(b) = 'open')
       ) order by t.id)
       from teams t left join book_accounts a on a.team_id = t.id));
   end if;
@@ -1369,7 +1431,7 @@ begin
            where jsonb_typeof(e) <> 'string'
               or split_part(e #>> '{}', ':', 1) in ('moneyline', 'spread', 'total', 'top_scorer', 'low_scorer',
                    'best_score', 'nailbiter', 'two_hundred', 'loses_150', 'week_high', 'parlay', 'team_total', 'alt_spread',
-                   'alt_total', 'margin', 'week_points', 'lowest_score', 'closest_game', 'upsets', '')) then
+                   'alt_total', 'margin', 'week_points', 'lowest_score', 'closest_game', 'upsets', 'h2h', 'best_loser', '')) then
         return jsonb_build_object('error', 'Only season-long lines can be listed.');
       end if;
     end if;
@@ -1436,8 +1498,8 @@ begin
       return jsonb_build_object('error', 'Betting is closed.');
     end if;
     if jsonb_typeof(payload -> 'legs') is distinct from 'array'
-       or jsonb_array_length(payload -> 'legs') not between 2 and 3 then
-      return jsonb_build_object('error', 'A parlay needs 2 or 3 legs.');
+       or jsonb_array_length(payload -> 'legs') not between 2 and 5 then
+      return jsonb_build_object('error', 'A parlay needs 2 to 5 legs.');
     end if;
 
     for leg in select * from jsonb_array_elements(payload -> 'legs') loop
@@ -1547,7 +1609,14 @@ begin
         return jsonb_build_object('error', 'In your own game you can only bet your team to win.');
       end if;
     else
-      if m in ('mile', 'low_scorer') and chosen = me then
+      if m in ('mile', 'low_scorer', 'best_loser') and chosen = me then
+        return jsonb_build_object('error', 'You can''t bet against your own team.');
+      end if;
+      if (m = 'h2h' and split_part(chosen, '|', 2) = me)
+         or (split_part(chosen, '|', 1) = me
+             and ((m = 'season_wins' and split_part(chosen, '|', 2) = 'under')
+               or (m = 'season_rank' and split_part(chosen, '|', 2) = 'over')
+               or (m = 'season_finish' and (case when m = 'season_finish' then split_part(chosen, '|', 2)::int end) > 6))) then
         return jsonb_build_object('error', 'You can''t bet against your own team.');
       end if;
       select s.place into my_seed from book_standings() s where s.team = me;
@@ -1585,7 +1654,13 @@ begin
       -- A game's extras have a limit of their own, apart from its spread, total and moneyline.
       when gid is not null then b.game_id = gid
         and (b.market in ('moneyline', 'spread', 'total')) = (m in ('moneyline', 'spread', 'total'))
-      when m in ('top_scorer', 'low_scorer') then b.market = m and b.week = board.week and b.pick = chosen
+      when m in ('top_scorer', 'low_scorer', 'best_loser') then b.market = m and b.week = board.week and b.pick = chosen
+      -- Either order of the same two teams is one limit.
+      when m = 'h2h' then b.market = m and b.week = board.week
+        and book_risk_group(m, null, b.pick, null) = book_risk_group(m, null, chosen, null)
+      -- A team's wins, standing or exact finish: both sides and every number share one limit.
+      when m in ('season_wins', 'season_rank', 'season_finish')
+        then b.market = m and split_part(b.pick, '|', 1) = split_part(chosen, '|', 1)
       -- Both sides of a yes/no or over/under question share one limit.
       when m in ('best_score', 'nailbiter', 'two_hundred', 'loses_150', 'week_high', 'week_points', 'lowest_score',
                  'closest_game', 'upsets')

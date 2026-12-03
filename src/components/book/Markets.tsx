@@ -10,6 +10,8 @@ import {
   MARGIN_BANDS,
   MARGIN_WORDS,
   MARKET_TITLES,
+  ordinal,
+  SEASON_MARKETS,
   SPECIAL_MARKETS,
   type BoardLine,
   type Market,
@@ -384,22 +386,95 @@ const WEEK_QUESTIONS = [
   'week_high',
 ] as const;
 
+/** Pick any two teams. Both sides are shown, and your own team can be picked first. */
+function HeadToHead({
+  lines,
+  teams,
+  counter,
+  myTeamId,
+}: {
+  lines: readonly BoardLine[];
+  teams: TeamLookup;
+  counter: Counter;
+  myTeamId: string | null;
+}) {
+  const ids = [...new Set(lines.flatMap((l) => l.pick.split('|')))].sort((x, y) => teams[x].name.localeCompare(teams[y].name));
+  const [first, setFirst] = useState(() => (myTeamId && ids.includes(myTeamId) ? myTeamId : ids[0]));
+  const [second, setSecond] = useState(() => ids.find((id) => id !== first) ?? ids[1]);
+  if (ids.length < 2) return null;
+  const choose = (which: 'first' | 'second', id: string) => {
+    if (which === 'first') {
+      setFirst(id);
+      if (id === second) setSecond(ids.find((x) => x !== id) ?? id);
+    } else {
+      setSecond(id);
+      if (id === first) setFirst(ids.find((x) => x !== id) ?? id);
+    }
+  };
+  const select = (which: 'first' | 'second', value: string, label: string) => (
+    <label className="block text-xs text-muted">
+      {label}
+      <select
+        data-h2h-team={which}
+        value={value}
+        onChange={(e) => choose(which, e.target.value)}
+        className="mt-1 min-h-11 w-full rounded-lg bg-raised px-2 text-sm font-semibold text-ink"
+      >
+        {ids.map((id) => (
+          <option key={id} value={id}>
+            {teams[id].name}
+          </option>
+        ))}
+      </select>
+    </label>
+  );
+  const sides: Array<[string, string]> = [
+    [first, second],
+    [second, first],
+  ];
+  return (
+    <li className="rounded-xl bg-card p-3" data-question="h2h">
+      <h3 className="mb-2 text-sm font-bold leading-snug">
+        {MARKET_TITLES.h2h}
+        <span className="block text-xs font-normal text-muted">Pick two teams. The higher score wins; a tie is refunded.</span>
+      </h3>
+      <div className="grid grid-cols-2 gap-2">
+        {select('first', first, 'Team')}
+        {select('second', second, 'Against')}
+      </div>
+      <div className="mt-2 grid grid-cols-2 gap-2">
+        {sides.map(([x, y]) => (
+          <PriceButton
+            key={`${x}|${y}`}
+            line={find(lines, 'h2h', `${x}|${y}`)}
+            label={`${teams[x].name} outscores`}
+            counter={counter}
+            describe={`${teams[x].name} outscores ${teams[y].name}`}
+          />
+        ))}
+      </div>
+    </li>
+  );
+}
+
 export function PropsBoard({
   lines,
   week,
   teams,
   counter,
   cap,
+  myTeamId = null,
 }: {
   lines: readonly BoardLine[];
   week: number;
   teams: TeamLookup;
   counter: Counter;
   cap: number;
+  myTeamId?: string | null;
 }) {
   const scorers = (market: Market) => lines.filter((l) => l.market === market);
   const questions = lines.some((l) => (WEEK_QUESTIONS as readonly string[]).includes(l.market));
-  if (!questions && !scorers('top_scorer').length) {
+  if (!questions && !scorers('top_scorer').length && !scorers('h2h').length) {
     return <p className="text-sm text-muted">No props this week.</p>;
   }
   return (
@@ -408,13 +483,26 @@ export function PropsBoard({
         Week {week} only. ${cap} max on each.
       </p>
       <Questions lines={lines} markets={WEEK_QUESTIONS} counter={counter} />
+      {scorers('h2h').length > 0 && (
+        <ul>
+          <HeadToHead lines={scorers('h2h')} teams={teams} counter={counter} myTeamId={myTeamId} />
+        </ul>
+      )}
       <TeamList title="Highest scorer" lines={scorers('top_scorer')} teams={teams} counter={counter} collapse />
       <TeamList title="Lowest scorer" lines={scorers('low_scorer')} teams={teams} counter={counter} collapse />
+      <TeamList
+        title={MARKET_TITLES.best_loser}
+        hint="The most points scored by a team that lost. A tie pays every team in it."
+        lines={scorers('best_loser')}
+        teams={teams}
+        counter={counter}
+        collapse
+      />
     </div>
   );
 }
 
-type Future = (typeof FUTURE_MARKETS)[number] | 'specials';
+type Future = (typeof FUTURE_MARKETS)[number] | (typeof SEASON_MARKETS)[number] | 'specials';
 
 const CHIPS: Record<Future, { chip: string; title: string }> = {
   champion: { chip: 'Champion', title: 'To win the league' },
@@ -427,6 +515,10 @@ const CHIPS: Record<Future, { chip: string; title: string }> = {
   bye: { chip: 'Bye', title: 'To get a first-round bye' },
   consolation: { chip: 'Consolation', title: 'To win the consolation bracket' },
   mile: { chip: 'The mile', title: 'To run the beer / hot dog mile' },
+  season_wins: { chip: 'Win totals', title: 'Regular-season wins, over or under' },
+  season_rank: { chip: 'Standing', title: 'Final standing, over or under' },
+  season_finish: { chip: 'Exact finish', title: 'Exact finish in the standings' },
+  record_leader: { chip: 'Best record', title: 'Best regular-season record' },
 };
 
 /** How each season-long market is graded. A bet on a team that never reaches the event loses: nothing is voided. */
@@ -440,8 +532,94 @@ const RULES: Record<Future, string> = {
   bye: 'Wins if the team finishes in the top 2.',
   consolation: 'Wins if the team wins the consolation final.',
   mile: 'Wins if the team loses the consolation fifth-place game (the beer / hot dog mile).',
+  season_wins: 'Wins over the regular season. A tie counts as half a win.',
+  season_rank: 'Place in the regular-season standings: record first, then points.',
+  season_finish: 'Wins if the team lands in exactly that place in the standings.',
+  record_leader: 'Wins if the team has the best regular-season record. A tie at the top pays every team in it.',
   specials: 'Yes on a new season high wins as soon as a score tops it. The rest settle on the final standings.',
 };
+
+/** One row a team, with an over and an under on its own number. */
+function TeamNumbers({
+  market,
+  title,
+  hint,
+  lines,
+  teams,
+  counter,
+}: {
+  market: 'season_wins' | 'season_rank';
+  title: string;
+  hint: string;
+  lines: readonly BoardLine[];
+  teams: TeamLookup;
+  counter: Counter;
+}) {
+  const ids = [...new Set(lines.map((l) => l.pick.split('|')[0]))].sort((x, y) => teams[x].name.localeCompare(teams[y].name));
+  const label = (line: BoardLine, way: 'over' | 'under') => {
+    const number = line.line ?? 0;
+    if (market === 'season_wins') return `${way === 'over' ? 'Over' : 'Under'} ${number}`;
+    return way === 'over' ? `${ordinal(Math.ceil(number))} or worse` : `${ordinal(Math.floor(number))} or better`;
+  };
+  return (
+    <Section>
+      <Heading title={title} hint={hint} />
+      <ul data-season-list={market}>
+        {ids.map((id) => {
+          const over = find(lines, market, `${id}|over`);
+          const under = find(lines, market, `${id}|under`);
+          const shown = over ?? under;
+          return (
+            <li key={id} className="grid grid-cols-[minmax(0,1fr)_5.75rem_5.75rem] items-center gap-2 border-t border-line py-1.5">
+              <span className="text-sm font-semibold leading-tight">{teams[id].name}</span>
+              <PriceButton line={over} label={shown && over ? label(over, 'over') : undefined} counter={counter} describe={`${teams[id].name} ${title} over`} />
+              <PriceButton line={under} label={shown && under ? label(under, 'under') : undefined} counter={counter} describe={`${teams[id].name} ${title} under`} />
+            </li>
+          );
+        })}
+      </ul>
+    </Section>
+  );
+}
+
+/** Each team's likeliest places in the standings. */
+function ExactFinish({
+  title,
+  hint,
+  lines,
+  teams,
+  counter,
+}: {
+  title: string;
+  hint: string;
+  lines: readonly BoardLine[];
+  teams: TeamLookup;
+  counter: Counter;
+}) {
+  const ids = [...new Set(lines.map((l) => l.pick.split('|')[0]))].sort((x, y) => teams[x].name.localeCompare(teams[y].name));
+  return (
+    <Section>
+      <Heading title={title} hint={hint} />
+      <ul data-season-list="season_finish">
+        {ids.map((id) => (
+          <li key={id} className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-2 border-t border-line py-1.5">
+            <span className="text-sm font-semibold leading-tight">{teams[id].name}</span>
+            <span className="flex gap-2">
+              {lines
+                .filter((l) => l.pick.split('|')[0] === id)
+                .sort((x, y) => Number(x.pick.split('|')[1]) - Number(y.pick.split('|')[1]))
+                .map((l) => (
+                  <span key={l.key} className="w-[4.75rem]">
+                    <PriceButton line={l} label={ordinal(Number(l.pick.split('|')[1]))} counter={counter} describe={`${teams[id].name} finishes ${l.pick.split('|')[1]}`} />
+                  </span>
+                ))}
+            </span>
+          </li>
+        ))}
+      </ul>
+    </Section>
+  );
+}
 
 const FUTURES_RULES = 'A team that misses the event loses the bet; nothing is refunded.';
 
@@ -458,7 +636,7 @@ export function FuturesBoard({
 }) {
   const [chosen, setChosen] = useState<Future>('champion');
   const hasSpecials = lines.some((l) => (SPECIAL_MARKETS as readonly string[]).includes(l.market));
-  const teamMarkets: Future[] = FUTURE_MARKETS.filter((m) => lines.some((l) => l.market === m));
+  const teamMarkets: Future[] = [...FUTURE_MARKETS, ...SEASON_MARKETS].filter((m) => lines.some((l) => l.market === m));
   // Specials sit second, right after the champion.
   const offered: Future[] = hasSpecials ? [...teamMarkets.slice(0, 1), 'specials', ...teamMarkets.slice(1)] : teamMarkets;
   const market = offered.includes(chosen) ? chosen : (offered[0] ?? 'champion');
@@ -484,6 +662,25 @@ export function FuturesBoard({
           <Heading title={CHIPS.specials.title} hint={`$${caps.prop} max on each question. ${RULES.specials} ${FUTURES_RULES}`} />
           <Questions lines={lines} markets={SPECIAL_MARKETS} counter={counter} />
         </Section>
+      ) : market === 'season_wins' || market === 'season_rank' ? (
+        <TeamNumbers
+          key={market}
+          market={market}
+          title={CHIPS[market].title}
+          hint={`$${caps.prop} max on each team. ${RULES[market]}`}
+          lines={lines.filter((l) => l.market === market)}
+          teams={teams}
+          counter={counter}
+        />
+      ) : market === 'season_finish' ? (
+        <ExactFinish
+          key={market}
+          title={CHIPS[market].title}
+          hint={`$${caps.prop} max on each team. ${RULES[market]}`}
+          lines={lines.filter((l) => l.market === market)}
+          teams={teams}
+          counter={counter}
+        />
       ) : (
         <TeamList
           key={market}

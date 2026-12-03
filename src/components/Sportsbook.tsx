@@ -197,7 +197,14 @@ export function Sportsbook({
       return (
         <>
           {featured}
-          <PropsBoard lines={lines} week={week} teams={teams} counter={counter} cap={settings.maxPropStake} />
+          <PropsBoard
+            lines={lines}
+            week={week}
+            teams={teams}
+            counter={counter}
+            cap={settings.maxPropStake}
+            myTeamId={me ?? myTeamId}
+          />
         </>
       );
     }
@@ -338,7 +345,7 @@ export function Sportsbook({
           />
           {parlaying && (
             <p className="text-sm text-muted">
-              Tap {PARLAY.minLegs} or {PARLAY.maxLegs} prices from different matchups.
+              Tap {PARLAY.minLegs} to {PARLAY.maxLegs} prices from different matchups.
             </p>
           )}
         </div>
@@ -371,7 +378,7 @@ export function Sportsbook({
             Limits: ${settings.maxStake} on a game or champion pick, ${settings.maxPropStake} on anything else.
           </li>
           <li>
-            Parlays: {PARLAY.minLegs} or {PARLAY.maxLegs} game lines from different matchups. ${settings.maxParlayStake} a
+            Parlays: {PARLAY.minLegs} to {PARLAY.maxLegs} game lines from different matchups. More legs, bigger house edge. ${settings.maxParlayStake} a
             week in total.
           </li>
           <li>A bet keeps its price and can’t be cancelled.</li>
@@ -382,7 +389,7 @@ export function Sportsbook({
           )}
           <li>Cash out: before betting closes, sell a game or weekly bet back for its worth less 20%.</li>
           <li>Betting closes at the week’s first kickoff, or sooner if a score changes.</li>
-          <li>No betting against your own team. In your own game, only your team to win. Futures on your own team are open.</li>
+          <li>No betting against your own team. In your own game, only your team to win. Futures on your own team are open, and you can back it to outscore any other team.</li>
           <li>Other people see your bets once the week closes.</li>
           <li>Ties on game bets are refunded. Tied highest or lowest scorers all win.</li>
           <li>The commissioner can cancel an obvious pricing mistake.</li>

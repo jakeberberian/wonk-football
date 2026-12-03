@@ -740,7 +740,9 @@ export function People({ teams, act, me }: { teams: TeamLookup; act: Act; me: st
                   {' · '}
                   {p.logins} {p.logins === 1 ? 'sign-in' : 'sign-ins'}
                   {' · '}
-                  {p.bets} {p.bets === 1 ? 'bet' : 'bets'}
+                  <span data-person-bets>
+                    {p.open} open · {p.bets} total {p.bets === 1 ? 'bet' : 'bets'}
+                  </span>
                   {p.locked && <strong className="text-bad"> · Locked</strong>}
                 </>
               ) : (

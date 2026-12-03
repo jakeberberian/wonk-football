@@ -351,6 +351,9 @@ interface SimGame {
   rng: Rng;
 }
 
+/** Room for every regular-season record in half-wins: 0 to 14 games, a win counting 2. */
+const HALF_WIN_SLOTS = 29;
+
 export interface TeamOdds {
   playoff: number;
   bye: number;
@@ -358,6 +361,8 @@ export interface TeamOdds {
   seeds: number[];
   /** Probability of each final league place. Index 0 is champion, 11 is last. */
   places: number[];
+  /** Probability of each regular-season record, counted in half-wins (a win is 2, a tie 1). */
+  halfWins: number[];
   champion: number;
   /** Wins the consolation bracket (7th place). */
   consolationWin: number;
@@ -392,6 +397,8 @@ export interface OwnPath {
 export interface SeasonSpecials {
   /** Most regular-season points, by team. */
   pointsLeader: Record<string, number>;
+  /** Best regular-season record, by team. A tie at the top counts for every team in it. */
+  recordLeader: Record<string, number>;
   /** The 6th and 7th seeds finish with the same record. */
   cutOnPoints: number;
   /** A team with 8 or more wins misses the playoffs. */
@@ -478,6 +485,8 @@ export function simulateSeason(
 
   const seedCounts = new Float64Array(n * n);
   const placeCounts = new Float64Array(n * n);
+  const winCounts = new Float64Array(n * HALF_WIN_SLOTS);
+  const recordLeader = new Float64Array(n);
 
   const outcome = new Int8Array(gameCount);
   const samplesA = new Int32Array(gameCount);
@@ -594,6 +603,11 @@ export function simulateSeason(
     let leader = 0;
     for (let i = 1; i < n; i++) if (pf[i] > pf[leader]) leader = i;
     pointsLeader[leader]++;
+    const bestRecord = halfWins[order[0]];
+    for (let i = 0; i < n; i++) {
+      winCounts[i * HALF_WIN_SLOTS + Math.min(halfWins[i], HALF_WIN_SLOTS - 1)]++;
+      if (halfWins[i] === bestRecord) recordLeader[i]++;
+    }
     // The best team left out is the 7th seed. Wins are counted in halves.
     if (halfWins[order[PLAYOFF_SPOTS - 1]] === halfWins[order[PLAYOFF_SPOTS]]) cutOnPoints++;
     if (halfWins[order[PLAYOFF_SPOTS]] >= 16) eightWinsMisses++;
@@ -654,6 +668,7 @@ export function simulateSeason(
   teams.forEach((team, i) => {
     const seeds = Array.from({ length: n }, (_, r) => seedCounts[i * n + r] / iterations);
     const places = Array.from({ length: n }, (_, r) => placeCounts[i * n + r] / iterations);
+    const halfWinOdds = Array.from({ length: HALF_WIN_SLOTS }, (_, w) => winCounts[i * HALF_WIN_SLOTS + w] / iterations);
     const topN = (count: number) => {
       let total = 0;
       for (let r = 0; r < count; r++) total += seedCounts[i * n + r];
@@ -664,6 +679,7 @@ export function simulateSeason(
       bye: topN(BYE_SPOTS),
       seeds,
       places,
+      halfWins: halfWinOdds,
       champion: places[0],
       consolationWin: places[PLAYOFF_SPOTS],
       lastPlace: places[n - 1],
@@ -708,6 +724,7 @@ export function simulateSeason(
   }
   const specials: SeasonSpecials = {
     pointsLeader: Object.fromEntries(teams.map((t, i) => [t.id, pointsLeader[i] / iterations])),
+    recordLeader: Object.fromEntries(teams.map((t, i) => [t.id, recordLeader[i] / iterations])),
     cutOnPoints: cutOnPoints / iterations,
     eightWinsMisses: eightWinsMisses / iterations,
     topSeedWinsTitle: topSeedWinsTitle / iterations,

@@ -41,16 +41,19 @@ export function PriceButton({
   counter,
   label = line ? lineLabel(line) : undefined,
   describe,
+  compact = false,
 }: {
   line: BoardLine | undefined;
   counter: Counter;
   label?: string;
+  /** One short line, for long lists of numbers. */
+  compact?: boolean;
   /** Read out by screen readers, since a bare price says little. */
   describe: string;
 }) {
   if (!line) {
     return (
-      <span className="flex min-h-12 items-center justify-center rounded-lg border border-line px-1 text-xs text-muted">
+      <span className={`flex ${compact ? 'min-h-10' : 'min-h-12'} items-center justify-center rounded-lg border border-line px-1 text-xs text-muted`}>
         Off
       </span>
     );
@@ -84,9 +87,11 @@ export function PriceButton({
       aria-label={`${describe} ${label ?? ''} ${formatPrice(line.price)}${blocked ? ', not allowed for you' : ''}`}
       disabled={!counter.open}
       onClick={() => counter.pick(line)}
-      className={`flex min-h-12 w-full flex-col items-center justify-center rounded-lg px-1 leading-tight ${tone}`}
+      className={`flex w-full items-center justify-center rounded-lg px-1 leading-tight ${
+        compact ? 'min-h-10 flex-row gap-2' : 'min-h-12 flex-col'
+      } ${tone}`}
     >
-      {label && <span className={`text-xs ${selected ? 'font-semibold' : 'text-muted'}`}>{label}</span>}
+      {label && <span className={`${compact ? 'text-sm' : 'text-xs'} ${selected ? 'font-semibold' : 'text-muted'}`}>{label}</span>}
       <span className="text-sm font-bold tabular-nums">{formatPrice(line.price)}</span>
     </button>
   );

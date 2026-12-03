@@ -138,7 +138,7 @@ function MoreBets({
   const [a, b] = [game.teamAId, game.teamBId];
   const nameA = teams[a].name;
   const nameB = teams[b].name;
-  const heading = 'mb-1 text-sm font-bold';
+  const heading = 'mb-1 border-b border-line pb-1 text-sm font-bold';
   const head = 'grid items-end gap-1.5 pb-1 text-center text-xs text-muted';
 
   // Alternate spreads are listed by team A's number, with B's side of the same bet beside it.
@@ -163,7 +163,7 @@ function MoreBets({
         <span aria-hidden className="text-lg leading-none">{open ? '−' : '+'}</span>
       </button>
       {open && (
-        <div className="space-y-4 pb-1 pt-1">
+        <div className="space-y-3 pb-1 pt-1">
           <section data-more-totals>
             <h3 className={heading}>Team totals</h3>
             {[a, b].map((id) => {
@@ -174,13 +174,14 @@ function MoreBets({
               const mainNumber = mine.find((l) => l.market === 'team_total' && l.pick.startsWith(`${id}|`) && l.pick.split('|').length === 2)?.line;
               return (
                 <div key={id} className="py-0.5" data-team-total={id}>
-                  <div className="line-clamp-2 pb-0.5 text-sm leading-tight">{teams[id].name}</div>
+                  <div className="line-clamp-2 pb-0.5 pt-1 text-xs font-semibold leading-tight text-muted">{teams[id].name}</div>
                   {numbers.map((n) => (
-                    <div key={n} className="grid grid-cols-2 gap-1.5 py-0.5">
+                    <div key={n} className="grid grid-cols-2 gap-1.5 py-px">
                       {(['over', 'under'] as const).map((way) => {
                         const line = at('team_total', n === mainNumber ? `${id}|${way}` : `${id}|${way}|${n}`);
                         return (
                           <PriceButton
+                            compact
                             key={way}
                             line={line}
                             counter={counter}
@@ -204,7 +205,7 @@ function MoreBets({
                 <span className="truncate">{nameB}</span>
               </div>
               {spreads.map((n) => (
-                <div key={n} className={`grid ${cols2} gap-1.5 py-0.5`}>
+                <div key={n} className={`grid ${cols2} gap-1.5 py-px`}>
                   {[
                     { id: a, number: n },
                     { id: b, number: -n },
@@ -212,6 +213,7 @@ function MoreBets({
                     const line = at('alt_spread', `${id}|${number}`);
                     return (
                       <PriceButton
+                        compact
                         key={id}
                         line={line}
                         counter={counter}
@@ -233,9 +235,10 @@ function MoreBets({
                 <span>Under</span>
               </div>
               {totals.map((n) => (
-                <div key={n} className={`grid ${cols2} gap-1.5 py-0.5`}>
+                <div key={n} className={`grid ${cols2} gap-1.5 py-px`}>
                   {(['over', 'under'] as const).map((way) => (
                     <PriceButton
+                      compact
                       key={way}
                       line={at('alt_total', `${way}|${n}`)}
                       counter={counter}

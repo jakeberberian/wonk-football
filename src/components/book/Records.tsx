@@ -238,6 +238,7 @@ export function MyBets({
   act: Act;
 }) {
   const me = state.me;
+  const [filter, setFilter] = useState<'all' | 'open' | 'won' | 'lost'>('all');
   if (!me) return <p className="text-sm">Sign in above to see your bets.</p>;
   const open = me.bets.filter((b) => b.result === 'open');
   const settled = me.bets.filter((b) => b.result !== 'open');
@@ -246,6 +247,7 @@ export function MyBets({
   const wins = settled.filter((b) => b.result === 'won');
   const losses = settled.filter((b) => b.result === 'lost');
   const best = wins.reduce((top, b) => Math.max(top, b.paid - b.stake), 0);
+  const shown = filter === 'open' ? [] : filter === 'won' ? wins : filter === 'lost' ? losses : settled;
   return (
     <div className="space-y-6">
       <WinBanner wins={wins} />
@@ -278,6 +280,32 @@ export function MyBets({
           </>
         )}
       </dl>
+      {me.bets.length > 0 && (
+        <div role="group" aria-label="Filter bets" className="flex flex-wrap gap-2" data-bet-filter>
+          {(
+            [
+              ['all', 'All', me.bets.length],
+              ['open', 'Open', open.length],
+              ['won', 'Won', wins.length],
+              ['lost', 'Lost', losses.length],
+            ] as const
+          ).map(([id, label, count]) => (
+            <button
+              key={id}
+              type="button"
+              aria-pressed={filter === id}
+              onClick={() => setFilter(id)}
+              data-filter={id}
+              className={`min-h-10 rounded-full px-4 text-sm font-semibold ${
+                filter === id ? 'bg-accent text-page' : 'bg-raised text-ink'
+              }`}
+            >
+              {label} <span className="tabular-nums opacity-70">{count}</span>
+            </button>
+          ))}
+        </div>
+      )}
+      {(filter === 'all' || filter === 'open') && (
       <Section>
         <Heading title="Open bets" />
         {open.length ? (
@@ -290,11 +318,12 @@ export function MyBets({
           <p className="text-sm text-muted">No open bets. Tap any price to make one.</p>
         )}
       </Section>
-      {settled.length > 0 && (
+      )}
+      {shown.length > 0 && (
         <Section>
-          <Heading title="Settled" />
+          <Heading title={filter === 'won' ? 'Won' : filter === 'lost' ? 'Lost' : 'Settled'} />
           <ul className="space-y-2">
-            {settled.map((b) => (
+            {shown.map((b) => (
               <Slip key={b.id} bet={b} games={games} teams={teams} />
             ))}
           </ul>

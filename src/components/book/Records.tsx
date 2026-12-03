@@ -35,7 +35,7 @@ function CashOut({ bet, act }: { bet: Bet; act: Act }) {
     }
   };
   return (
-    <div className="mt-2" data-cashout={bet.id}>
+    <div className="mt-3" data-cashout={bet.id}>
       {asking ? (
         <div className="rounded-lg bg-raised p-2 text-sm">
           <p>
@@ -70,7 +70,7 @@ function CashOut({ bet, act }: { bet: Bet; act: Act }) {
             setAsking(true);
           }}
           data-cashout-open={bet.id}
-          className="min-h-10 rounded-full border border-line px-4 text-sm font-bold"
+          className="min-h-11 w-full rounded-full bg-accent px-4 text-base font-extrabold text-page"
         >
           Cash out {bucks(offer)}
         </button>
@@ -110,48 +110,60 @@ function Slip({
             : `lost ${bucks(bet.stake)}`;
   const won = bet.result === 'won';
   const profit = Math.round((bet.paid - bet.stake) * 100) / 100;
+  const open = bet.result === 'open';
   return (
     <li
-      className={`flex items-start gap-3 py-2 ${won ? 'my-1 rounded-xl border-l-4 border-in bg-in-soft px-3' : 'border-t border-line'}`}
+      className={`rounded-xl p-3 ${won ? 'border-l-4 border-in bg-in-soft' : 'bg-card'}`}
       data-bet={bet.id}
       data-won={won ? '' : undefined}
     >
-      <div className="min-w-0 flex-1">
-        {who && <p className="text-xs font-bold text-accent">{who}</p>}
-        <p className="text-sm font-bold leading-tight">{title}</p>
-        <p className="text-xs text-muted">{detail}</p>
-        {bet.legs && (
-          <ul className="my-1 space-y-1 border-l-2 border-line pl-2">
-            {bet.legs.map((leg) => {
-              const text = describeBet(leg, bet.week, games, (id) => teams[id].name);
-              return (
-                <li key={leg.gameId} className="text-xs">
-                  <span className="font-semibold">{text.title}</span>{' '}
-                  <span className="tabular-nums text-muted">{formatPrice(leg.price)}</span>
-                  {leg.result !== 'open' && (
-                    <span className={leg.result === 'won' ? 'text-in' : leg.result === 'lost' ? 'text-bad' : 'text-muted'}>
-                      {' '}
-                      {leg.result === 'void' ? 'refunded' : leg.result}
-                    </span>
-                  )}
-                </li>
-              );
-            })}
-          </ul>
-        )}
-        <p className="text-xs tabular-nums text-muted">
-          {bucks(bet.stake)} at {formatPrice(bet.price)} · {outcome}
-        </p>
-        {act && bet.result === 'open' && <CashOut bet={bet} act={act} />}
-      </div>
-      <div className="shrink-0 text-right">
+      {who && <p className="text-xs font-bold text-accent">{who}</p>}
+      <div className="flex items-start justify-between gap-2">
+        <p className="min-w-0 text-base font-bold leading-snug">{title}</p>
         <ResultPill result={bet.result} />
-        {won && profit > 0 && (
-          <p className="mt-1 text-lg font-extrabold tabular-nums text-in" data-profit>
-            +{bucks(profit)}
-          </p>
-        )}
       </div>
+      <p className="text-sm text-muted">{detail}</p>
+      {bet.legs && (
+        <ul className="mt-1 space-y-0.5 border-l-2 border-line pl-2">
+          {bet.legs.map((leg) => {
+            const text = describeBet(leg, bet.week, games, (id) => teams[id].name);
+            return (
+              <li key={leg.gameId} className="text-sm">
+                <span className="font-semibold">{text.title}</span>{' '}
+                <span className="tabular-nums text-muted">{formatPrice(leg.price)}</span>
+                {leg.result !== 'open' && (
+                  <span className={leg.result === 'won' ? 'text-in' : leg.result === 'lost' ? 'text-bad' : 'text-muted'}>
+                    {' '}
+                    {leg.result === 'void' ? 'refunded' : leg.result}
+                  </span>
+                )}
+              </li>
+            );
+          })}
+        </ul>
+      )}
+      <div className="mt-2 flex items-end justify-between gap-3 tabular-nums" data-stakes>
+        <p>
+          <span className="block text-xs text-muted">You bet</span>
+          <span className="text-xl font-extrabold leading-none" data-stake>
+            {bucks(bet.stake)}
+          </span>{' '}
+          <span className="text-sm font-semibold text-muted">at {formatPrice(bet.price)}</span>
+        </p>
+        <p className="text-right">
+          <span className="block text-xs text-muted">
+            {open ? 'Returns if it wins' : won ? 'Paid' : bet.result === 'void' ? 'Refunded' : bet.result === 'cashed' ? 'Cashed out' : 'Lost'}
+          </span>
+          <span
+            className={`text-xl font-extrabold leading-none ${won ? 'text-in' : bet.result === 'lost' ? 'text-bad' : ''}`}
+            data-profit={won && profit > 0 ? '' : undefined}
+          >
+            {open ? bucks(bet.returns) : won ? `+${bucks(profit)}` : bet.result === 'lost' ? `−${bucks(bet.stake)}` : bucks(bet.paid)}
+          </span>
+        </p>
+      </div>
+      {!open && <p className="sr-only">{outcome}</p>}
+      {act && open && <CashOut bet={bet} act={act} />}
     </li>
   );
 }
@@ -269,7 +281,7 @@ export function MyBets({
       <Section>
         <Heading title="Open bets" />
         {open.length ? (
-          <ul>
+          <ul className="space-y-2">
             {open.map((b) => (
               <Slip key={b.id} bet={b} games={games} teams={teams} act={act} />
             ))}
@@ -281,7 +293,7 @@ export function MyBets({
       {settled.length > 0 && (
         <Section>
           <Heading title="Settled" />
-          <ul>
+          <ul className="space-y-2">
             {settled.map((b) => (
               <Slip key={b.id} bet={b} games={games} teams={teams} />
             ))}

@@ -2,8 +2,7 @@
 
 import { useState } from 'react';
 import type { Reply } from '../../hooks/useBook';
-import { describeBet, WEEK_MARKETS, type BoardChanges, type BoardLine, type BookState } from '../../lib/book';
-import { formatPrice } from '../../lib/odds';
+import type { BoardChanges, BookState } from '../../lib/book';
 import type { Game } from '../../lib/types';
 import { Segmented, type TeamLookup } from '../ui';
 import { BetFact, Liabilities, needsLines, OddsHistory, People, PRIMARY, WhatMoved, type Act } from './Account';
@@ -52,7 +51,7 @@ export function BetManager({
       {section === 'lines' && (
         <div className="space-y-5">
           <PostLines state={state} onPost={onPost} canPrice={canPrice} changes={changes} />
-          <BetOfTheWeekSetup state={state} teams={teams} games={games} act={act} />
+          <BoostSetup state={state} act={act} />
           <LineRules state={state} act={act} />
         </div>
       )}
@@ -121,109 +120,70 @@ function PostLines({
 }
 
 /** The two switches that decide how the book protects itself. */
-/** Pick the one line that pays a boosted price this week. One bet each, never above $100. */
-function BetOfTheWeekSetup({
-  state,
-  teams,
-  games,
-  act,
-}: {
-  state: BookState;
-  teams: TeamLookup;
-  games: readonly Game[];
-  act: Act;
-}) {
-  const board = state.board;
-  const week = board?.week ?? null;
-  const live = state.settings.boost && state.settings.boost.week === week ? state.settings.boost : null;
-  const [key, setKey] = useState(live?.key ?? '');
+/** The weekly boost token: on or off, how much bigger the win is, and the biggest bet it covers. */
+function BoostSetup({ state, act }: { state: BookState; act: Act }) {
+  const live = state.settings.boost;
+  const [enabled, setEnabled] = useState(live?.enabled === true);
   const [pct, setPct] = useState(String(live?.pct ?? 25));
+  const [maxStake, setMaxStake] = useState(String(live?.maxStake ?? 25));
+  const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<{ text: string; bad: boolean } | null>(null);
-  if (!board || week === null || board.stale) {
-    return (
-      <section data-botw-setup aria-label="Bet of the week">
-        <h3 className="text-sm font-bold">Bet of the week</h3>
-        <p className="mt-1 text-xs text-muted">Post this week’s lines first, then pick the bet.</p>
-      </section>
-    );
-  }
-  const name = (id: string) => teams[id].name;
-  const words = (l: BoardLine) => describeBet(l, week, games, name).title;
-  const eligible = board.lines.filter((l) => l.gameId !== null || (WEEK_MARKETS as readonly string[]).includes(l.market));
-  const groups = new Map<string, BoardLine[]>();
-  for (const l of eligible) {
-    const g = l.gameId ? games.find((x) => x.id === l.gameId) : undefined;
-    const label = g ? `${name(g.teamAId)} vs ${name(g.teamBId)}` : 'Whole week';
-    groups.set(label, [...(groups.get(label) ?? []), l]);
-  }
-  const current = live ? board.lines.find((l) => l.key === live.key) : undefined;
-  const save = async (next: string) => {
-    const reply = await act('boostset', { key: next, pct: Number(pct) });
-    setMessage(
-      reply.error
-        ? { text: reply.error, bad: true }
-        : { text: next ? 'The bet of the week is on.' : 'The bet of the week is off.', bad: false },
-    );
-    if (!next) setKey('');
+  const save = async (on: boolean) => {
+    setBusy(true);
+    const reply = await act('boostset', { enabled: on, pct: Number(pct), maxStake: Number(maxStake) });
+    setBusy(false);
+    if (reply.error) setMessage({ text: reply.error, bad: true });
+    else {
+      setEnabled(on);
+      setMessage({ text: on ? 'The boost is on.' : 'The boost is off.', bad: false });
+    }
   };
+  const field = 'mt-1 min-h-11 w-full rounded-lg border border-faint/50 bg-page px-2 text-sm text-ink';
   return (
-    <section data-botw-setup aria-label="Bet of the week" className="space-y-2">
-      <h3 className="text-sm font-bold">Bet of the week</h3>
+    <section data-boost-setup aria-label="Weekly boost" className="space-y-2">
+      <h3 className="text-sm font-bold">Weekly boost</h3>
       <p className="text-xs text-muted">
-        One line pays a better price. Everyone gets one bet on it, up to $100. It can’t go in a parlay or be sold back.
+        Everyone gets one boost a week for a bet of up to ${maxStake} on a game line, extra or weekly prop. It pays a bigger
+        win, can’t go in a parlay or be sold back, and only works on prices of +1000 or shorter.
       </p>
-      {current && live && (
-        <p className="text-sm" data-botw-live>
-          On now: <strong>{words(current)}</strong> at {formatPrice(current.price)} ({live.pct}% boost)
-        </p>
-      )}
-      <label className="block text-xs text-muted">
-        Line
-        <select
-          value={key}
-          onChange={(e) => setKey(e.target.value)}
-          data-botw-line
-          className="mt-1 min-h-11 w-full rounded-lg border border-faint/50 bg-page px-2 text-sm text-ink"
-        >
-          <option value="">Choose a line</option>
-          {[...groups].map(([label, rows]) => (
-            <optgroup key={label} label={label}>
-              {rows.map((l) => (
-                <option key={l.key} value={l.key}>
-                  {words(l)} ({formatPrice(l.price)})
-                </option>
-              ))}
-            </optgroup>
-          ))}
-        </select>
-      </label>
-      <label className="block text-xs text-muted">
-        Boost
-        <select
-          value={pct}
-          onChange={(e) => setPct(e.target.value)}
-          data-botw-pct
-          className="mt-1 min-h-11 w-full rounded-lg border border-faint/50 bg-page px-2 text-sm text-ink"
-        >
-          {[10, 20, 25, 30, 40, 50].map((p) => (
-            <option key={p} value={p}>
-              {p}% more profit
-            </option>
-          ))}
-        </select>
-      </label>
+      <p className="text-sm" data-boost-live>
+        {enabled ? <strong className="text-in">On: +{live?.pct ?? pct}% on the win</strong> : <strong>Off</strong>}
+      </p>
+      <div className="grid grid-cols-2 gap-2">
+        <label className="block text-xs text-muted">
+          Boost
+          <select value={pct} onChange={(e) => setPct(e.target.value)} data-boost-pct className={field}>
+            {[10, 20, 25, 30, 40, 50].map((p) => (
+              <option key={p} value={p}>
+                {p}% more win
+              </option>
+            ))}
+          </select>
+        </label>
+        <label className="block text-xs text-muted">
+          Biggest bet
+          <select value={maxStake} onChange={(e) => setMaxStake(e.target.value)} data-boost-max className={field}>
+            {[10, 25, 50, 100].map((p) => (
+              <option key={p} value={p}>
+                ${p}
+              </option>
+            ))}
+          </select>
+        </label>
+      </div>
       <div className="flex gap-2">
-        <button type="button" data-botw-save disabled={!key} onClick={() => void save(key)} className={`${PRIMARY} flex-1`}>
-          {live ? 'Change it' : 'Turn it on'}
+        <button type="button" data-boost-save disabled={busy} onClick={() => save(true)} className={PRIMARY}>
+          {enabled ? 'Save boost' : 'Turn boost on'}
         </button>
-        {live && (
+        {enabled && (
           <button
             type="button"
-            data-botw-clear
-            onClick={() => void save('')}
-            className="min-h-11 rounded-lg bg-raised px-4 text-sm font-semibold"
+            data-boost-off
+            disabled={busy}
+            onClick={() => save(false)}
+            className="min-h-11 rounded-lg bg-raised px-4 text-sm font-semibold disabled:opacity-40"
           >
-            Take it off
+            Turn off
           </button>
         )}
       </div>

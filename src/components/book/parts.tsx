@@ -88,11 +88,6 @@ export function PriceButton({
     >
       {label && <span className={`text-xs ${selected ? 'font-semibold' : 'text-muted'}`}>{label}</span>}
       <span className="text-sm font-bold tabular-nums">{formatPrice(line.price)}</span>
-      {line.boost !== undefined && (
-        <span data-boost-tag className={`text-[10px] font-extrabold ${selected ? '' : 'text-bye'}`}>
-          Boosted
-        </span>
-      )}
     </button>
   );
 }

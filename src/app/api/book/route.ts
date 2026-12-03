@@ -5,7 +5,7 @@
  */
 export const dynamic = 'force-dynamic';
 
-const ACTIONS = new Set(['state', 'claim', 'login', 'logout', 'bet', 'parlay', 'post', 'reset', 'admin', 'exposure', 'oddslog', 'betfact', 'cashout', 'cashoutset', 'riskset']);
+const ACTIONS = new Set(['state', 'claim', 'login', 'logout', 'bet', 'parlay', 'post', 'reset', 'admin', 'exposure', 'oddslog', 'betfact', 'cashout', 'cashoutset', 'riskset', 'boostset']);
 const MAX_BODY = 100_000;
 
 const reply = (body: unknown, status = 200) =>

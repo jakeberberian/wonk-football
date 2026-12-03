@@ -145,12 +145,12 @@ export interface BoardLine {
   why?: string;
   /** The most that can still be bet on this line. Only present when it is under the usual limit. */
   room?: number;
-  /** The Bet of the Week: this line pays the boosted price, by this many percent on the profit. */
-  boost?: number;
-  /** The most one bet can be on a boosted line. */
+  /** What the line pays with the weekly boost token. Only on lines a boost can be used on. */
+  boostPrice?: number;
+  /** How many percent bigger the profit is with the boost. */
+  boostPct?: number;
+  /** The most a boosted bet can be. */
   boostMax?: number;
-  /** What the line would pay without the boost. */
-  regular?: number;
 }
 
 export type BetResult = 'open' | 'won' | 'lost' | 'void' | 'cashed';
@@ -225,8 +225,8 @@ export interface BookSettings {
     /** Line keys kept up past the automatic rules. */
     release?: string[];
   };
-  /** The commissioner's Bet of the Week, for one week's board. */
-  boost?: { key: string; week: number; pct: number; maxStake: number };
+  /** The weekly boost token: on or off, how much bigger the profit is, and the most one boosted bet can be. */
+  boost?: { enabled?: boolean; pct?: number; maxStake?: number };
   cashout?: {
     enabled?: boolean;
     /** Season-long line keys the commissioner is buying back. */
@@ -810,11 +810,11 @@ export const isCore = (market: Market): boolean =>
 export const stakeCap = (market: Market, settings: BookSettings): number =>
   isCore(market) ? settings.maxStake : settings.maxPropStake;
 
-/** The most one bet can be on this line: the Bet of the Week has its own limit. */
-export const perBetCap = (line: BoardLine, settings: BookSettings): number =>
-  line.boostMax !== undefined ? Math.min(stakeCap(line.market, settings), line.boostMax) : stakeCap(line.market, settings);
+/** The most a boosted bet can be on this line. */
+export const boostCap = (line: BoardLine, settings: BookSettings): number =>
+  Math.min(stakeCap(line.market, settings), line.boostMax ?? 0);
 
-/** True when this person has already used the week's boosted bet. */
+/** True when this person has already used the week's boost. */
 export const usedBoost = (bets: readonly Bet[], week: number): boolean =>
   bets.some((b) => b.boosted === true && b.week === week && b.result !== 'void');
 
@@ -999,8 +999,7 @@ export function boardChanges(
   games: readonly Game[],
   name: (teamId: string) => string,
 ): BoardChanges {
-  // A boost is the commissioner's pick, not a price move, so compare from the regular price.
-  const before = new Map(posted.map((l) => [l.key, l.regular !== undefined ? { ...l, price: l.regular } : l]));
+  const before = new Map(posted.map((l) => [l.key, l]));
   const after = new Set(next.map((l) => l.key));
   const sections = new Map<string, string[]>();
   let count = 0;

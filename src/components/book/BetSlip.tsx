@@ -1,7 +1,7 @@
 'use client';
 
 import { useState } from 'react';
-import { alreadyStaked, describeBet, perBetCap, stakeCap, usedBoost, winReturn, type BoardLine, type BookState } from '../../lib/book';
+import { alreadyStaked, boostCap, describeBet, stakeCap, usedBoost, winReturn, type BoardLine, type BookState } from '../../lib/book';
 import { formatLine, formatPrice } from '../../lib/odds';
 import type { Game, TeamInfo } from '../../lib/types';
 import type { TeamLookup } from '../ui';
@@ -47,19 +47,21 @@ export function BetSlip({
   const [text, setText] = useState('');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
+  const [useBoost, setUseBoost] = useState(false);
   const me = state.me;
   const { title, detail } = describeBet(line, week, games, (id) => teams[id].name);
   const cap = stakeCap(line.market, state.settings);
-  const perBet = perBetCap(line, state.settings);
-  const boosted = line.boost !== undefined;
-  const used = boosted && me ? usedBoost(me.bets, week) : false;
+  // The weekly boost token: a better price on one bet a week, up to a small stake.
+  const boostable = line.boostPrice !== undefined && !line.suspended && state.settings.boost?.enabled === true;
+  const spent = me ? usedBoost(me.bets, week) : false;
+  const boosted = boostable && !spent && useBoost;
+  const perBet = boosted ? boostCap(line, state.settings) : cap;
+  const price = boosted ? (line.boostPrice ?? line.price) : line.price;
   const room = me ? Math.max(0, cap - alreadyStaked(me.bets, line, week)) : cap;
   // The book can also run out of room on a line, whatever the bettor's own limit is.
-  const most = used
-    ? 0
-    : me
-      ? Math.floor(Math.min(room, perBet, me.available, line.room ?? Infinity))
-      : Math.min(perBet, line.room ?? perBet);
+  const most = me
+    ? Math.floor(Math.min(room, perBet, me.available, line.room ?? Infinity))
+    : Math.min(perBet, line.room ?? perBet);
   const stake = Number(text);
   const valid = Number.isInteger(stake) && stake >= 1 && stake <= most;
 
@@ -72,7 +74,7 @@ export function BetSlip({
     if (!valid || busy || !state.board) return;
     setBusy(true);
     setError('');
-    const reply = await act('bet', { boardId: state.board.id, key: line.key, stake, price: line.price, line: line.line });
+    const reply = await act('bet', { boardId: state.board.id, key: line.key, stake, price: line.price, line: line.line, ...(boosted ? { boost: true, boostPrice: line.boostPrice } : {}) });
     setBusy(false);
     if (reply.error) setError(reply.error);
     else onPlaced();
@@ -90,7 +92,7 @@ export function BetSlip({
             <p className="font-bold leading-tight">{title}</p>
             <p className="text-xs text-muted">{detail}</p>
           </div>
-          <span className="text-lg font-extrabold tabular-nums text-accent">{formatPrice(line.price)}</span>
+          <span className="text-lg font-extrabold tabular-nums text-accent">{formatPrice(price)}</span>
           <button type="button" aria-label="Close bet slip" onClick={onClose} className="-m-2 min-h-10 min-w-10">
             ✕
           </button>
@@ -115,9 +117,7 @@ export function BetSlip({
           </div>
         ) : most < 1 ? (
           <p className="mt-3 text-sm font-semibold text-bad" data-slip-full>
-            {used
-              ? 'You’ve already used your Bet of the Week.'
-              : room < 1
+            {room < 1
               ? `You’re at the $${cap} limit on this one.`
               : me && me.available < 1
                 ? 'You’re out of Wonk Bucks to bet right now.'
@@ -162,18 +162,46 @@ export function BetSlip({
                 </button>
               </div>
             </div>
+            {boostable && (
+              <div data-boost-toggle className="rounded-lg border border-accent/50 px-3 py-2 text-sm">
+                {spent ? (
+                  <p className="text-muted">You’ve used this week’s boost.</p>
+                ) : (
+                  <label className="flex min-h-10 cursor-pointer items-center gap-3">
+                    <input
+                      type="checkbox"
+                      checked={useBoost}
+                      onChange={(e) => {
+                        setUseBoost(e.target.checked);
+                        setError('');
+                        const top = e.target.checked ? boostCap(line, state.settings) : cap;
+                        if (stake > top) setText(String(top));
+                      }}
+                      className="h-5 w-5 accent-accent"
+                    />
+                    <span className="min-w-0 flex-1">
+                      <strong className="text-accent">Use my boost: +{line.boostPct ?? 25}% on the win</strong>
+                      <span className="block text-xs text-muted">
+                        Pays {formatPrice(line.boostPrice ?? line.price)} instead of {formatPrice(line.price)}. One a week, up to $
+                        {boostCap(line, state.settings)}. No sell-back.
+                      </span>
+                    </span>
+                  </label>
+                )}
+              </div>
+            )}
             <p className="text-xs text-muted">
-              {boosted ? `Bet of the Week: one bet each, up to $${perBet}. No parlays or sell-back. ` : `$${cap} limit here. `}
-              You can put up to ${most}{boosted ? '' : ' more'} on it{line.room !== undefined && line.room <= most ? ', the most the book will take on this line right now' : ''}.
+              ${boosted ? perBet : cap} limit {boosted ? 'with the boost' : 'here'}. You can put up to ${most}{boosted ? '' : ' more'} on it
+              {line.room !== undefined && line.room <= most ? ', the most the book will take on this line right now' : ''}.
             </p>
             {text !== '' && !valid && <p className="text-sm font-semibold text-bad">Enter $1 to ${most}.</p>}
             {valid && (
               <p className="flex justify-between text-sm">
                 <span className="text-muted">
-                  To win <strong className="text-in">{bucks(winReturn(stake, line.price) - stake)}</strong>
+                  To win <strong className="text-in">{bucks(winReturn(stake, price) - stake)}</strong>
                 </span>
                 <span className="text-muted">
-                  Returns <strong className="text-ink">{bucks(winReturn(stake, line.price))}</strong>
+                  Returns <strong className="text-ink">{bucks(winReturn(stake, price))}</strong>
                 </span>
               </p>
             )}

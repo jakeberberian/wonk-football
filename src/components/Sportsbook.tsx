@@ -9,7 +9,7 @@ import type { Game, TeamInfo } from '../lib/types';
 import { needsLines, SignIn, Wallet, type Act } from './book/Account';
 import { BetManager } from './book/BetManager';
 import { BetSlip } from './book/BetSlip';
-import { BetOfTheWeek, FuturesBoard, GameLinesBoard, PropsBoard } from './book/Markets';
+import { BoostBanner, FuturesBoard, GameLinesBoard, PropsBoard } from './book/Markets';
 import { easternTime, type Counter } from './book/parts';
 import { ParlaySlip } from './book/ParlaySlip';
 import { Leaders, MyBets } from './book/Records';
@@ -112,10 +112,6 @@ export function Sportsbook({
       onToast(reason);
       return;
     }
-    if (line.boost !== undefined) {
-      onToast('The Bet of the Week can’t go in a parlay.');
-      return;
-    }
     if (line.market !== 'moneyline' && line.market !== 'spread' && line.market !== 'total') {
       onToast('Parlays use the spread, total and moneyline only.');
       return;
@@ -177,15 +173,7 @@ export function Sportsbook({
     }
     const featured =
       !building && view !== 'futures' ? (
-        <BetOfTheWeek
-          lines={lines}
-          week={week}
-          games={weekGames}
-          teams={teams}
-          counter={counter}
-          settings={settings}
-          bets={state?.me?.bets}
-        />
+        <BoostBanner week={week} settings={settings} bets={state?.me?.bets} />
       ) : null;
     if (view === 'games') {
       return (
@@ -326,7 +314,7 @@ export function Sportsbook({
           ...(looking ? [] : [{ value: 'mine' as const, label: 'My Bets' }]),
           { value: 'leaders', label: 'Leaders' },
           ...(banker
-            ? [{ value: 'manager' as const, label: state && needsLines(state) ? 'Bet Manager •' : 'Bet Manager' }]
+            ? [{ value: 'manager' as const, label: state && needsLines(state) ? 'Book •' : 'Book' }]
             : []),
         ]}
       />

@@ -2,8 +2,6 @@
 
 import { Fragment, useState } from 'react';
 import {
-  describeBet,
-  perBetCap,
   usedBoost,
   type Bet,
   type BookSettings,
@@ -26,43 +24,26 @@ import { PriceButton, type Counter } from './parts';
 const find = (lines: readonly BoardLine[], market: Market, pick: string, gameId: string | null = null) =>
   lines.find((l) => l.market === market && l.pick === pick && l.gameId === gameId);
 
-/** The commissioner's pick for the week: one line at a boosted price, one bet each. */
-export function BetOfTheWeek({
-  lines,
+/** A reminder that the week's boost token is there to use. */
+export function BoostBanner({
   week,
-  games,
-  teams,
-  counter,
   settings,
   bets,
 }: {
-  lines: readonly BoardLine[];
   week: number;
-  games: readonly Game[];
-  teams: TeamLookup;
-  counter: Counter;
   settings: BookSettings;
   bets: readonly Bet[] | undefined;
 }) {
-  const line = lines.find((l) => l.boost !== undefined);
-  if (!line) return null;
-  const { title, detail } = describeBet(line, week, games, (id) => teams[id].name);
+  const boost = settings.boost;
+  if (!boost?.enabled) return null;
   const used = bets ? usedBoost(bets, week) : false;
   return (
-    <div data-botw className="rounded-xl border border-accent/60 bg-card p-3">
-      <p className="text-sm font-extrabold text-accent">Bet of the week</p>
-      <div className="mt-2 grid grid-cols-[minmax(0,1fr)_5.5rem] items-center gap-3">
-        <div className="min-w-0">
-          <p className="font-bold leading-tight">{title}</p>
-          <p className="text-xs text-muted">{detail}</p>
-        </div>
-        <PriceButton line={line} counter={counter} describe="Bet of the week" />
-      </div>
-      <p className="mt-2 text-xs text-muted">
-        Wins {line.boost}% more than the regular price. One bet each, up to ${perBetCap(line, settings)}.
-        {used ? ' You’ve used yours.' : ''}
-      </p>
-    </div>
+    <p data-boost-banner className="rounded-xl border border-accent/60 bg-card px-3 py-2 text-sm">
+      <strong className="text-accent">Boost: +{boost.pct ?? 25}% on one bet a week.</strong>{' '}
+      <span className="text-muted">
+        {used ? 'You’ve used this week’s.' : `Turn it on in the bet slip for any bet of $${boost.maxStake ?? 25} or less.`}
+      </span>
+    </p>
   );
 }
 

@@ -162,16 +162,18 @@ modelling. They have their own $100-per-game limit apart from the spread, total 
 moneyline, share risk pools as in `book_risk_group`, can be sold back, and can't go in
 parlays. The same own-team rule applies. A board can now hold up to 600 lines.
 
-Bet of the Week: the commissioner picks one game or weekly line in Bet Manager, Lines,
-with a boost of 5% to 50% on the profit (`league_info` key `book`, field `boost`:
-`key`, `week`, `pct`, `maxStake`; set with the `boostset` action, empty key to clear).
-It shows as a card above the Games and Props boards. Everyone gets one bet on it per
-week, up to $100 (`book_bets.boosted`); a cancelled bet frees it. It can't go in a
-parlay or be sold back. The boosted price is applied in `book_priced_lines`, on top of
-the risk rules (`book_risk_lines`), and the regular price is kept as `regular` so a
-boost never reads as a price move. It stops applying once the week changes.
+Weekly boost token: each team gets one boosted bet a week. It is a switch in the bet
+slip ("Use my boost"), good on one bet up to `maxStake` (default $25) on a game line,
+extra or weekly prop, at a profit that is `pct`% bigger (default 25). The commissioner
+turns it on and sets it in Book, Lines (`league_info` key `book`, field `boost`:
+`enabled`, `pct`, `maxStake`; `boostset` action). It starts off. Lines get a `boostPrice`
+from `book_priced_lines`, on top of the risk rules; the regular `price` is unchanged, so
+a boost never reads as a price move. Only lines at +1000 or shorter qualify, and not
+suspended or season-long ones. A boosted bet is stored at the boosted price with
+`book_bets.boosted` set; a cancelled bet frees the token. It can't go in a parlay or be
+sold back, and it still counts toward the normal game limit and the own-game rule.
 
-Commissioner only: the Bet Manager tab, all in one place, with four sections.
+Commissioner only: the Book tab (called Bet Manager inside), all in one place, with four sections.
 Overview (what the open bets could cost and how the book is doing, with charts),
 Lines (post or re-post the week's lines with a plain-text list of what would move,
 plus the Bet of the Week and the risk-rule and sell-back switches), Bets (By line: worst case, who has the

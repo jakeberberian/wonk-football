@@ -191,7 +191,7 @@ $$;
 alter table public.book_bets
   add column if not exists decimal_price numeric(9, 4) generated always as (public.book_decimal(price)) stored;
 
--- A bet taken at the boosted price of the Bet of the Week. It can't be sold back.
+-- A bet that used the weekly boost token, at the boosted price. It can't be sold back.
 alter table public.book_bets add column if not exists boosted boolean not null default false;
 
 -- A bet the bettor sold back to the book before the games. What it paid, what it
@@ -710,7 +710,7 @@ begin
     return null;
   end if;
   if b.boosted then
-    return jsonb_build_object('reason', 'The Bet of the Week can''t be sold back.');
+    return jsonb_build_object('reason', 'A boosted bet can''t be sold back.');
   end if;
   if p_lines is null or b.closes_at <= now() then
     return jsonb_build_object('reason', 'Betting is closed, so there is no price to sell at.');
@@ -914,25 +914,31 @@ declare
   result int;
 begin
   result := case when profit >= 1 then (round(profit * 100 / 5) * 5)::int else -(round(100 / profit / 5) * 5)::int end;
-  return case when result between -100 and 100 then 100 else least(result, 10000) end;
+  return case when result between -100 and 100 then 100 else least(result, 2500) end;
 end;
 $$;
 
--- The board as bettors see it: the risk-checked prices, with the Bet of the Week
--- paying a boosted price. The commissioner picks the line, in league_info 'book' ->
--- 'boost' {key, week, pct, maxStake}. It is one bet each, never above maxStake.
+-- The board as bettors see it: the risk-checked prices, and on each line a boost can be
+-- used on, the price it would pay. The boost is a token: one bet a week, up to a small
+-- stake, at a better price. The commissioner turns it on, in league_info 'book' ->
+-- 'boost' {enabled, pct, maxStake}. Long shots (past +1000), suspended lines and
+-- season-long markets don't get one.
 create or replace function public.book_priced_lines(p_lines jsonb, p_week int) returns jsonb
 language sql stable set search_path = public, extensions as $$
   with cfg as (
-    select value -> 'boost' as boost from league_info where key = 'book'
+    select coalesce((value -> 'boost' ->> 'enabled')::boolean, false) as on_,
+           coalesce((value -> 'boost' ->> 'pct')::numeric, 25) as pct,
+           least(100, coalesce((value -> 'boost' ->> 'maxStake')::numeric, 25)) as max_stake
+    from (select 1) d left join league_info on key = 'book'
   )
   select coalesce(jsonb_agg(
-    case when (cfg.boost ->> 'key') = e ->> 'key' and (cfg.boost ->> 'week')::int = p_week
+    case when cfg.on_ and (e ->> 'suspended') is null and (e ->> 'price')::int <= 1000
+           and (e ->> 'market') in ('moneyline', 'spread', 'total', 'team_total', 'alt_spread', 'alt_total', 'margin',
+             'top_scorer', 'low_scorer', 'best_score', 'nailbiter', 'two_hundred', 'loses_150',
+             'week_high', 'week_points', 'lowest_score', 'closest_game', 'upsets')
       then e || jsonb_build_object(
-        'price', public.book_boost_price((e ->> 'price')::int, (cfg.boost ->> 'pct')::numeric),
-        'regular', (e ->> 'price')::int,
-        'boost', (cfg.boost ->> 'pct')::numeric,
-        'boostMax', least(100, coalesce((cfg.boost ->> 'maxStake')::numeric, 100)))
+        'boostPrice', public.book_boost_price((e ->> 'price')::int, cfg.pct),
+        'boostPct', cfg.pct, 'boostMax', cfg.max_stake)
       else e end order by o), '[]'::jsonb)
   from jsonb_array_elements(public.book_risk_lines(p_lines, p_week)) with ordinality t (e, o)
   cross join cfg;
@@ -1095,6 +1101,7 @@ declare
   stake numeric;
   cap int;
   perbet int;
+  boosting boolean;
   already int;
   available numeric;
   leg jsonb;
@@ -1369,33 +1376,23 @@ begin
     return jsonb_build_object('ok', true, 'cashout', (select value -> 'cashout' from league_info where key = 'book'));
   end if;
 
-  -- The commissioner picks the Bet of the Week, or takes it away. One line from this
-  -- week's board (not a season-long one), a boost of 5% to 50% on the profit, and
-  -- everyone gets one bet on it of up to $100.
+  -- The commissioner turns the weekly boost token on or off and sets it: a boost of 5% to
+  -- 50% on the profit, on one bet a week of up to maxStake dollars.
   if action = 'boostset' then
     if me is distinct from commissioner then
-      return jsonb_build_object('error', 'Only the commissioner can pick the Bet of the Week.');
-    end if;
-    if coalesce(payload ->> 'key', '') = '' then
-      update league_info set value = value - 'boost' where key = 'book';
-      return jsonb_build_object('ok', true);
-    end if;
-    select * into board from book_boards order by id desc limit 1;
-    if board.id is null or board.stamp <> book_stamp()
-       or not exists (select 1 from jsonb_array_elements(board.lines) e where e ->> 'key' = payload ->> 'key') then
-      return jsonb_build_object('error', 'That line isn''t on this week''s board.');
-    end if;
-    if split_part(payload ->> 'key', ':', 1) <> all (array['moneyline', 'spread', 'total', 'team_total', 'alt_spread',
-         'alt_total', 'margin', 'top_scorer', 'low_scorer', 'best_score', 'nailbiter', 'two_hundred', 'loses_150',
-         'week_high', 'week_points', 'lowest_score', 'closest_game', 'upsets']) then
-      return jsonb_build_object('error', 'Pick a game or weekly line, not a season-long one.');
+      return jsonb_build_object('error', 'Only the commissioner can set the boost.');
     end if;
     if (payload ->> 'pct') is null or (payload ->> 'pct')::numeric not between 5 and 50 then
       return jsonb_build_object('error', 'A boost is from 5% to 50%.');
     end if;
+    if (payload ->> 'maxStake') is null or (payload ->> 'maxStake')::numeric not between 1 and 100
+       or (payload ->> 'maxStake')::numeric <> trunc((payload ->> 'maxStake')::numeric) then
+      return jsonb_build_object('error', 'The boost stake is a whole amount from $1 to $100.');
+    end if;
     update league_info
       set value = jsonb_set(value, '{boost}', jsonb_build_object(
-        'key', payload ->> 'key', 'week', board.week, 'pct', (payload ->> 'pct')::numeric, 'maxStake', 100), true)
+        'enabled', coalesce((payload ->> 'enabled')::boolean, false),
+        'pct', (payload ->> 'pct')::numeric, 'maxStake', (payload ->> 'maxStake')::numeric), true)
       where key = 'book';
     return jsonb_build_object('ok', true, 'boost', (select value -> 'boost' from league_info where key = 'book'));
   end if;
@@ -1450,9 +1447,6 @@ begin
       gid := offer ->> 'gameId';
       if (offer -> 'suspended') is not null then
         return jsonb_build_object('error', 'A leg of that parlay is down right now: ' || coalesce(offer ->> 'why', 'try another.'), 'suspended', true);
-      end if;
-      if (offer -> 'boost') is not null then
-        return jsonb_build_object('error', 'The Bet of the Week can''t go in a parlay.');
       end if;
       if m not in ('moneyline', 'spread', 'total') then
         return jsonb_build_object('error', 'Parlays can only use game lines.');
@@ -1561,13 +1555,20 @@ begin
 
     stake := (payload ->> 'stake')::numeric;
     cap := (settings ->> case when m in ('moneyline', 'spread', 'total', 'champion') then 'maxStake' else 'maxPropStake' end)::int;
-    -- The Bet of the Week is one bet each, up to its own limit.
+    -- The boost token: one bet a week, up to its own small limit, at the boosted price.
     perbet := cap;
-    if (offer -> 'boost') is not null then
+    boosting := coalesce((payload ->> 'boost')::boolean, false);
+    if boosting then
+      if (offer -> 'boostPrice') is null then
+        return jsonb_build_object('error', 'The boost can''t be used on this bet.');
+      end if;
+      if (payload ->> 'boostPrice')::int is distinct from (offer ->> 'boostPrice')::int then
+        return jsonb_build_object('error', 'The lines have changed. Check the new price.');
+      end if;
       perbet := least(cap, (offer ->> 'boostMax')::int);
       if exists (select 1 from book_bets b
                  where b.team_id = me and not b.voided and b.boosted and b.week = board.week) then
-        return jsonb_build_object('error', 'You''ve already used the Bet of the Week.');
+        return jsonb_build_object('error', 'You''ve already used this week''s boost.');
       end if;
     end if;
     if stake is null or stake <> trunc(stake) or stake < 1 or stake > perbet then
@@ -1603,8 +1604,9 @@ begin
     end if;
 
     insert into book_bets (team_id, board_id, week, market, game_id, pick, line, price, stake, closes_at, boosted)
-    values (me, board.id, board.week, m, gid, chosen, (offer ->> 'line')::numeric, (offer ->> 'price')::int, stake::int, cutoff,
-            (offer -> 'boost') is not null);
+    values (me, board.id, board.week, m, gid, chosen, (offer ->> 'line')::numeric,
+            case when boosting then (offer ->> 'boostPrice')::int else (offer ->> 'price')::int end, stake::int, cutoff,
+            boosting);
     return jsonb_build_object('ok', true);
   end if;
 

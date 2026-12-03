@@ -2,7 +2,7 @@
 
 import { useState } from 'react';
 import type { Reply } from '../../hooks/useBook';
-import type { BoardChanges, BookState } from '../../lib/book';
+import { WEEK_MARKETS, type BoardChanges, type BookState } from '../../lib/book';
 import type { Game } from '../../lib/types';
 import { Segmented, type TeamLookup } from '../ui';
 import { BetFact, Liabilities, needsLines, OddsHistory, People, PRIMARY, WhatMoved, type Act } from './Account';
@@ -20,6 +20,7 @@ export function BetManager({
   onPost,
   canPrice,
   changes,
+  rosterAsOf,
 }: {
   state: BookState;
   teams: TeamLookup;
@@ -29,6 +30,8 @@ export function BetManager({
   canPrice: boolean;
   /** What a re-post would move, or null when nothing is up to compare with. */
   changes: BoardChanges | null;
+  /** The day the rosters behind the prices were read. */
+  rosterAsOf: string | null;
 }) {
   // With no lines up yet, start where the work is, and stay there after posting.
   const [section, setChosen] = useState<Section>(() => (needsLines(state) ? 'lines' : 'overview'));
@@ -50,7 +53,8 @@ export function BetManager({
       {section === 'overview' && <Bookmaker state={state} games={games} teams={teams} act={act} />}
       {section === 'lines' && (
         <div className="space-y-5">
-          <PostLines state={state} onPost={onPost} canPrice={canPrice} changes={changes} />
+          <PostLines state={state} onPost={onPost} canPrice={canPrice} changes={changes} rosterAsOf={rosterAsOf} />
+          <HoldGames state={state} teams={teams} games={games} act={act} />
           <BoostSetup state={state} act={act} />
           <LineRules state={state} act={act} />
         </div>
@@ -66,19 +70,24 @@ function PostLines({
   onPost,
   canPrice,
   changes,
+  rosterAsOf,
 }: {
   state: BookState;
   onPost: () => Promise<Reply>;
   canPrice: boolean;
   changes: BoardChanges | null;
+  rosterAsOf: string | null;
 }) {
   const [message, setMessage] = useState<{ text: string; bad: boolean } | null>(null);
   const [busy, setBusy] = useState(false);
+  const [confirming, setConfirming] = useState(false);
+  const roster = rosterAge(rosterAsOf);
   const week = state.nextWeek;
   const beforeCutoff = state.nextClosesAt !== null && new Date(state.now) < new Date(state.nextClosesAt);
   const current = state.board !== null && !state.board.stale && state.board.week === week;
 
   const post = async () => {
+    setConfirming(false);
     setBusy(true);
     const reply = await onPost();
     setBusy(false);
@@ -97,15 +106,50 @@ function PostLines({
   return (
     <div className="space-y-3" data-post-section>
       {current && changes && <WhatMoved changes={changes} />}
-      <button type="button" onClick={post} disabled={busy || !canPrice} className={PRIMARY}>
-        {busy
-          ? 'Posting…'
-          : !canPrice
-            ? 'Working out prices…'
-            : current
-              ? `Re-post Week ${week} at today’s prices`
-              : `Post Week ${week} lines`}
-      </button>
+      <p
+        data-roster-age
+        className={`text-sm ${roster.stale ? 'font-semibold text-bye' : 'text-muted'}`}
+      >
+        {roster.text}
+      </p>
+      {confirming ? (
+        <div data-roster-confirm className="space-y-2 rounded-lg border border-bye/60 p-3">
+          <p className="text-sm font-semibold">
+            {roster.asOf
+              ? `The roster read is from ${roster.label}, so injury news since then isn’t in these prices. Post anyway?`
+              : 'There is no roster read, so these prices use scoring history only. Post anyway?'}
+          </p>
+          <div className="flex gap-2">
+            <button type="button" data-roster-post onClick={post} disabled={busy} className={PRIMARY}>
+              Post anyway
+            </button>
+            <button
+              type="button"
+              data-roster-cancel
+              onClick={() => setConfirming(false)}
+              className="min-h-11 rounded-lg bg-raised px-4 text-sm font-semibold"
+            >
+              Cancel
+            </button>
+          </div>
+        </div>
+      ) : (
+        <button
+          type="button"
+          data-post
+          onClick={() => (roster.stale ? setConfirming(true) : void post())}
+          disabled={busy || !canPrice}
+          className={PRIMARY}
+        >
+          {busy
+            ? 'Posting…'
+            : !canPrice
+              ? 'Working out prices…'
+              : current
+                ? `Re-post Week ${week} at today’s prices`
+                : `Post Week ${week} lines`}
+        </button>
+      )}
       <p className="text-sm text-muted">
         Enter all of the last week’s final scores first, and wait a minute for the site to pick them up. Bets already
         placed keep their price.
@@ -116,6 +160,86 @@ function PostLines({
         </p>
       )}
     </div>
+  );
+}
+
+/** How old the roster read is, in words, and whether to stop and ask before posting off it. */
+function rosterAge(asOf: string | null): { asOf: string | null; label: string; text: string; stale: boolean } {
+  const read = asOf ? new Date(`${asOf}T12:00:00Z`) : null;
+  if (!asOf || !read || Number.isNaN(read.getTime())) {
+    return { asOf: null, label: '', text: 'No roster read is loaded. Prices use scoring history only.', stale: true };
+  }
+  const today = new Date().toLocaleDateString('en-CA', { timeZone: 'America/New_York' });
+  const days = Math.round((new Date(`${today}T12:00:00Z`).getTime() - read.getTime()) / 86_400_000);
+  const label = read.toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' });
+  if (days <= 0) return { asOf, label, text: `Roster read: ${label}, today. Injury tags are current as of then.`, stale: false };
+  return {
+    asOf,
+    label,
+    text: `Roster read: ${label}, ${days === 1 ? '1 day' : `${days} days`} old. Check injury news before posting.`,
+    stale: true,
+  };
+}
+
+/** Take a whole game (or the weekly props) down in one tap, for injury news or a late lineup change. */
+function HoldGames({
+  state,
+  teams,
+  games,
+  act,
+}: {
+  state: BookState;
+  teams: TeamLookup;
+  games: readonly Game[];
+  act: Act;
+}) {
+  const board = state.board;
+  const held = state.settings.risk?.holdGames ?? [];
+  const [error, setError] = useState('');
+  if (!board || board.stale) return null;
+  const ids = [...new Set(board.lines.map((l) => l.gameId).filter((id): id is string => id !== null))];
+  const rows = [
+    ...games
+      .filter((g) => ids.includes(g.id))
+      .map((g) => ({ id: g.id, label: `${teams[g.teamAId].name} vs ${teams[g.teamBId].name}` })),
+    ...(board.lines.some((l) => l.gameId === null && (WEEK_MARKETS as readonly string[]).includes(l.market))
+      ? [{ id: 'week', label: 'Weekly props' }]
+      : []),
+  ];
+  if (!rows.length) return null;
+  const toggle = async (id: string) => {
+    const next = held.includes(id) ? held.filter((x) => x !== id) : [...held, id];
+    const reply = await act('riskset', { holdGames: next });
+    setError(reply.error ?? '');
+  };
+  return (
+    <section data-hold-games aria-label="Take a game down">
+      <h3 className="text-sm font-bold">Take a game down</h3>
+      <p className="text-xs text-muted">
+        For injury news or a late lineup change. Every line in the game goes off the board until you put it back. Bets
+        already placed stand.
+      </p>
+      <ul className="mt-1">
+        {rows.map((r) => {
+          const down = held.includes(r.id);
+          return (
+            <li key={r.id} className="flex items-center justify-between gap-3 border-t border-line py-2">
+              <span className="min-w-0 text-sm font-semibold">{r.label}</span>
+              <button
+                type="button"
+                aria-pressed={down}
+                data-hold-game={r.id}
+                onClick={() => void toggle(r.id)}
+                className={`min-h-10 shrink-0 rounded-full border px-4 text-sm font-bold ${down ? 'border-bad text-bad' : 'border-line text-muted'}`}
+              >
+                {down ? 'Down. Put back' : 'Take down'}
+              </button>
+            </li>
+          );
+        })}
+      </ul>
+      {error && <p className="text-sm font-semibold text-bad">{error}</p>}
+    </section>
   );
 }
 

@@ -46,7 +46,7 @@ function Money({
         </p>
       </Section>
       <Section className="border-t border-line pt-6">
-        <Heading title="Money outlook" hint={`Average winnings across every simulated finish. Green beats the $${ENTRY_FEE} entry, red doesn’t.`} />
+        <Heading title="Money outlook" hint={`Average winnings across every possible finish. Green beats the $${ENTRY_FEE} entry, red doesn’t.`} />
         <table className="w-full table-fixed text-sm [&_tr>*:first-child]:pl-2 [&_tr>*:last-child]:pr-2">
           <thead>
             <tr className="border-b border-line text-left text-xs text-muted">

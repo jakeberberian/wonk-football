@@ -871,7 +871,12 @@ begin
         greatest(0, floor((cap - liab) / greatest(dec - 1, 0.01))) as room,
         smax * greatest(0, least(1, (liab / cap - sfrom) / (1 - sfrom))) as extra,
         case when price < 0 then -price / (100 - price) else 100 / (price + 100) end as ip,
-        coalesce((rk -> 'hold') @> to_jsonb(k), false) as held,
+        -- Held by line, by game (everything in that game), or 'week' (the weekly props).
+        (coalesce((rk -> 'hold') @> to_jsonb(k), false)
+         or coalesce((rk -> 'holdGames') @> to_jsonb(e ->> 'gameId'), false)
+         or (coalesce((rk -> 'holdGames') @> '"week"'::jsonb, false) and (e ->> 'gameId') is null
+             and m in ('top_scorer', 'low_scorer', 'best_score', 'nailbiter', 'two_hundred', 'loses_150',
+                       'week_high', 'week_points', 'lowest_score', 'closest_game', 'upsets'))) as held,
         coalesce((rk -> 'release') @> to_jsonb(k), false) as released
       from y
     ),
@@ -1404,7 +1409,7 @@ begin
     end if;
     if exists (
       select 1 from jsonb_each(payload - 'token' - 'action') kv
-      where kv.key in ('hold', 'release')
+      where kv.key in ('hold', 'release', 'holdGames')
         and (jsonb_typeof(kv.value) <> 'array' or jsonb_array_length(kv.value) > 200
              or exists (select 1 from jsonb_array_elements(kv.value) e where jsonb_typeof(e) <> 'string' or length(e #>> '{}') > 120))
     ) or ((payload -> 'enabled') is not null and jsonb_typeof(payload -> 'enabled') <> 'boolean') then
@@ -1413,7 +1418,7 @@ begin
     update league_info
       set value = jsonb_set(value, '{risk}',
         coalesce(value -> 'risk', '{}'::jsonb)
-        || jsonb_strip_nulls(jsonb_build_object('hold', payload -> 'hold', 'release', payload -> 'release', 'enabled', payload -> 'enabled')), true)
+        || jsonb_strip_nulls(jsonb_build_object('hold', payload -> 'hold', 'holdGames', payload -> 'holdGames', 'release', payload -> 'release', 'enabled', payload -> 'enabled')), true)
       where key = 'book';
     return jsonb_build_object('ok', true, 'risk', (select value -> 'risk' from league_info where key = 'book'));
   end if;

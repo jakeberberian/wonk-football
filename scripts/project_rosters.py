@@ -89,7 +89,7 @@ def rating(pid, pos, hist, last, rep, prior_games):
 
 
 K_VEGAS=0.5; DEF_SLOPE=0.35; PRIOR={'QB':4,'RB':4,'WR':4,'TE':4,'K':16,'DEF':16}
-WEIGHT_HISTORY=0.5
+WEIGHT_HISTORY=0  # rosters only: a walk-forward test over this season's games scored best with no weight on past scores
 CODE={'LAR':'LA'}
 # Chance a tagged player suits up, by weeks ahead: (this week, next week, later). A judgment call.
 PLAY={'':(1,1,1),'Q':(.75,.95,1),'D':(.15,.7,.9),'O':(0,.5,.7),'IR':(0,0,.15),'IR-R':(0,.25,.5)}

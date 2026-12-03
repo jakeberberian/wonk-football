@@ -222,6 +222,8 @@ export interface BookSettings {
     enabled?: boolean;
     /** Line keys the commissioner has taken down. */
     hold?: string[];
+    /** Games taken down whole (every line in them), and 'week' for the weekly props. */
+    holdGames?: string[];
     /** Line keys kept up past the automatic rules. */
     release?: string[];
   };

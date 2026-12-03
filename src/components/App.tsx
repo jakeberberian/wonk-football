@@ -507,6 +507,7 @@ export function App({ data, showOdds = false }: { data: LeagueData; showOdds?: b
             teams={teams}
             teamList={managerList}
             myTeamId={myTeamId}
+            rosterAsOf={data.outlook?.asOf ?? null}
             book={book}
             guest={guest}
             onGuest={chooseGuest}
@@ -534,8 +535,7 @@ export function App({ data, showOdds = false }: { data: LeagueData; showOdds?: b
         )}
         {data.outlook && (tab !== 'league' || view.league === 'money') && (
           <p className="pt-2 text-xs text-muted">
-            Projections use each team’s season scoring plus its roster, with byes and injury tags as of{' '}
-            {shortDate(data.outlook.asOf)}.
+            Projections as of {shortDate(data.outlook.asOf)}.
           </p>
         )}
       </main>

@@ -28,6 +28,7 @@ export function Sportsbook({
   teams,
   teamList,
   myTeamId,
+  rosterAsOf,
   book,
   guest,
   onGuest,
@@ -45,6 +46,8 @@ export function Sportsbook({
   teams: TeamLookup;
   teamList: readonly TeamInfo[];
   myTeamId: string | null;
+  /** The day the roster read behind the prices was made, e.g. "2026-12-01". */
+  rosterAsOf?: string | null;
   book: ReturnType<typeof useBook>;
   /** Looking at the lines without a team or PIN. */
   guest: boolean;
@@ -353,6 +356,7 @@ export function Sportsbook({
           onPost={post}
           canPrice={localBoard !== null}
           changes={changes}
+          rosterAsOf={rosterAsOf ?? null}
         />
       )}
       {view === 'leaders' &&
@@ -370,18 +374,26 @@ export function Sportsbook({
           </li>
           <li>
             Parlays: {PARLAY.minLegs} or {PARLAY.maxLegs} game lines from different matchups in the same week. No props
-            or futures. ${settings.maxParlayStake} a week on parlays in total. A parlay pays less of its multiplied
-            odds than the legs would on their own, and the longer the shot, the less.
+            or futures. ${settings.maxParlayStake} a week on parlays in total.
           </li>
           <li>If a parlay leg is refunded, the legs left are priced again.</li>
           <li>A bet keeps the price it was placed at and can’t be cancelled.</li>
+          {state?.settings.boost?.enabled && (
+            <li>
+              Weekly boost: once a week, turn on your boost in the bet slip for a bigger win on a bet of $
+              {state.settings.boost.maxStake ?? 25} or less. Not on parlays or futures, and a boosted bet can’t be cashed out.
+            </li>
+          )}
           <li>
             Cash out: before betting closes, an open game or weekly bet can be sold back for its current worth less a 20%
             fee, and you give up the win. Season-long bets can’t be cashed out unless the commissioner opens one up. A
             cashed-out bet still counts toward its limit. Cash out opens a few minutes after a bet.
           </li>
           <li>Betting closes at the week’s first NFL kickoff, or sooner if a score changes.</li>
-          <li>No betting against your own team: not the other side or the under in your game, not yourself to have the week’s lowest score or to finish last.</li>
+          <li>
+            No betting against your own team. In your own game you can only bet your team to win, and you can’t bet
+            yourself to have the week’s lowest score or to finish last.
+          </li>
           <li>Everything else is open, including futures on the team you’re playing.</li>
           <li>Other people see your bets after that week closes.</li>
           <li>Bets settle when final scores are entered. A tie on a game bet is refunded.</li>

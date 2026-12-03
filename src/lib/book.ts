@@ -61,7 +61,7 @@ export const FUTURE_MARKETS = [
   'mile',
 ] as const;
 /** Standings bets, settled when the regular season ends. */
-export const SEASON_MARKETS = ['season_wins', 'season_rank', 'season_finish', 'record_leader'] as const;
+export const SEASON_MARKETS = ['season_wins', 'season_rank', 'season_finish', 'record_leader', 'biggest_mover'] as const;
 /** Yes-or-no questions about the rest of the season. */
 export const SPECIAL_MARKETS = [
   'season_high',
@@ -123,6 +123,7 @@ export const MARKET_TITLES: Record<Market, string> = {
   season_rank: 'Final standing',
   season_finish: 'Exact finish in the standings',
   record_leader: 'Best regular-season record',
+  biggest_mover: 'Biggest mover: regular season to final finish',
 };
 
 /** How far each alternate line sits from the main one, and the winning-margin cut points. Also in book.sql. */
@@ -824,6 +825,13 @@ export function buildBoard(
     }
   }
   if (regularLeft) lines.push(...seasonLines(sim));
+  // The most places moved, up or down, from the regular-season table to the final one.
+  if (!titleGameSet) {
+    for (const [id, p] of Object.entries(season.biggestMover)) {
+      const implied = futureImplied(Math.min(p, 0.999));
+      if (p > 0 && implied <= MAX_PROP_IMPLIED) lines.push(makeLine('biggest_mover', null, id, implied));
+    }
+  }
   if (!titleGameSet) {
     for (const final of season.finals.slice(0, MATCHUPS_OFFERED)) {
       const implied = futureImplied(final.p);
@@ -999,7 +1007,10 @@ export function blockedReason(
     // Your lineup moves the spread, the margin and the total, so only your moneyline is open.
     return line.market === 'moneyline' && line.pick === me ? null : OWN_GAME;
   }
-  if ((line.market === 'mile' || line.market === 'low_scorer' || line.market === 'best_loser') && line.pick === me) {
+  if (
+    (line.market === 'mile' || line.market === 'low_scorer' || line.market === 'best_loser' || line.market === 'biggest_mover') &&
+    line.pick === me
+  ) {
     return OWN;
   }
   if (line.market === 'h2h' && line.pick.split('|')[1] === me) return OWN;

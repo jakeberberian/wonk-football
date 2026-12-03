@@ -410,6 +410,32 @@ begin
     return case when happened = (b.pick = 'yes') then 'won' else 'lost' end;
   end if;
 
+  -- Decided once every bracket game is final. Each team's place in the standings against where it ends up:
+  -- the champion is 1st, the title game loser 2nd, third place 3rd and 4th, and so on down to 11th and 12th.
+  if b.market = 'biggest_mover' then
+    if (select count(*) from games where status = 'final' and score_a <> score_b
+        and slot in ('playoff-final', 'playoff-third', 'playoff-fifth', 'consolation-final', 'consolation-third',
+                     'consolation-fifth')) < 6 then
+      return 'open';
+    end if;
+    return (
+      with r as (
+        select case when x.score_a > x.score_b then x.team_a else x.team_b end as w,
+               case when x.score_a > x.score_b then x.team_b else x.team_a end as l,
+               case x.slot when 'playoff-final' then 1 when 'playoff-third' then 3 when 'playoff-fifth' then 5
+                           when 'consolation-final' then 7 when 'consolation-third' then 9 else 11 end as p
+        from games x
+        where x.slot in ('playoff-final', 'playoff-third', 'playoff-fifth', 'consolation-final', 'consolation-third',
+                         'consolation-fifth')
+      ), fin as (
+        select team, min(place) as place from (select w as team, p as place from r union all select l, p + 1 from r) u
+        group by team
+      ), gap as (
+        select f.team, abs(f.place - s.place) as d from fin f join book_standings() s on s.team = f.team
+      )
+      select case when (select d from gap where team = b.pick) = (select max(d) from gap) then 'won' else 'lost' end);
+  end if;
+
   slot_name := case b.market
     when 'champion' then 'playoff-final'
     when 'top_seed_title' then 'playoff-final'
@@ -536,7 +562,7 @@ begin
     if m is null or pick is null or price is null or price <> trunc(price) or abs(price) not between 100 and 10000
        or price > 2500 + 7500 * (m = any (array['champion', 'final', 'matchup', 'playoffs', 'top_seed', 'bye',
                                                 'points_leader', 'consolation', 'mile', 'season_wins', 'season_rank',
-                                                'season_finish', 'record_leader']))::int
+                                                'season_finish', 'record_leader', 'biggest_mover']))::int
        or entry ->> 'key' is distinct from concat(m, ':', coalesce(gid, ''), ':', pick)
        or (entry ->> 'key') = any (seen) then
       return jsonb_build_object('error', 'A line is malformed.');
@@ -565,7 +591,7 @@ begin
         return jsonb_build_object('error', 'A game extra line is malformed.');
       end if;
     elsif m in ('champion', 'final', 'playoffs', 'top_seed', 'bye', 'points_leader', 'consolation', 'mile',
-                'top_scorer', 'low_scorer', 'best_loser', 'record_leader') then
+                'top_scorer', 'low_scorer', 'best_loser', 'record_leader', 'biggest_mover') then
       if gid is not null or line is not null or not exists (select 1 from teams where id = pick) then
         return jsonb_build_object('error', 'A team line is malformed.');
       end if;
@@ -1609,7 +1635,7 @@ begin
         return jsonb_build_object('error', 'In your own game you can only bet your team to win.');
       end if;
     else
-      if m in ('mile', 'low_scorer', 'best_loser') and chosen = me then
+      if m in ('mile', 'low_scorer', 'best_loser', 'biggest_mover') and chosen = me then
         return jsonb_build_object('error', 'You can''t bet against your own team.');
       end if;
       if (m = 'h2h' and split_part(chosen, '|', 2) = me)

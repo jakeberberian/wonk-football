@@ -519,6 +519,7 @@ const CHIPS: Record<Future, { chip: string; title: string }> = {
   season_rank: { chip: 'Standing', title: 'Final standing, over or under' },
   season_finish: { chip: 'Exact finish', title: 'Exact finish in the standings' },
   record_leader: { chip: 'Best record', title: 'Best regular-season record' },
+  biggest_mover: { chip: 'Biggest mover', title: 'Biggest mover, regular season to final finish' },
 };
 
 /** How each season-long market is graded. A bet on a team that never reaches the event loses: nothing is voided. */
@@ -536,6 +537,7 @@ const RULES: Record<Future, string> = {
   season_rank: 'Place in the regular-season standings: record first, then points.',
   season_finish: 'Wins if the team lands in exactly that place in the standings.',
   record_leader: 'Wins if the team has the best regular-season record. A tie at the top pays every team in it.',
+  biggest_mover: 'Wins if the team moves the most places, up or down, from its regular-season finish to its final finish. A tie pays every team in it.',
   specials: 'Yes on a new season high wins as soon as a score tops it. The rest settle on the final standings.',
 };
 

@@ -262,6 +262,7 @@ const PILLS: Record<string, string> = {
   season_rank: 'Standing',
   season_finish: 'Exact finish',
   record_leader: 'Best record',
+  biggest_mover: 'Biggest mover',
   specials: 'Specials',
 };
 

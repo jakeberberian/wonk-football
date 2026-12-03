@@ -399,6 +399,8 @@ export interface SeasonSpecials {
   pointsLeader: Record<string, number>;
   /** Best regular-season record, by team. A tie at the top counts for every team in it. */
   recordLeader: Record<string, number>;
+  /** Largest gap between regular-season finish and final league finish, by team. A tie counts for every team in it. */
+  biggestMover: Record<string, number>;
   /** The 6th and 7th seeds finish with the same record. */
   cutOnPoints: number;
   /** A team with 8 or more wins misses the playoffs. */
@@ -487,6 +489,8 @@ export function simulateSeason(
   const placeCounts = new Float64Array(n * n);
   const winCounts = new Float64Array(n * HALF_WIN_SLOTS);
   const recordLeader = new Float64Array(n);
+  const biggestMover = new Float64Array(n);
+  const moved = new Int32Array(n);
 
   const outcome = new Int8Array(gameCount);
   const samplesA = new Int32Array(gameCount);
@@ -627,11 +631,15 @@ export function simulateSeason(
         },
         (position, place) => {
           placeCounts[order[position] * n + place] += 1;
+          moved[position] = Math.abs(position - place);
           if (place === 0) champion = position;
           else if (place === 1) runnerUp = position;
         },
       );
     });
+    let farthest = 0;
+    for (let i = 0; i < n; i++) if (moved[i] > farthest) farthest = moved[i];
+    for (let i = 0; i < n; i++) if (moved[i] === farthest) biggestMover[order[i]]++;
     if (champion === 0) topSeedWinsTitle++;
     if (champion === 4 || champion === 5) lowSeedWinsTitle++;
     if (champion >= BYE_SPOTS && runnerUp >= BYE_SPOTS) noByeTeamInFinal++;
@@ -725,6 +733,7 @@ export function simulateSeason(
   const specials: SeasonSpecials = {
     pointsLeader: Object.fromEntries(teams.map((t, i) => [t.id, pointsLeader[i] / iterations])),
     recordLeader: Object.fromEntries(teams.map((t, i) => [t.id, recordLeader[i] / iterations])),
+    biggestMover: Object.fromEntries(teams.map((t, i) => [t.id, biggestMover[i] / iterations])),
     cutOnPoints: cutOnPoints / iterations,
     eightWinsMisses: eightWinsMisses / iterations,
     topSeedWinsTitle: topSeedWinsTitle / iterations,

@@ -127,8 +127,10 @@ export const MARKET_TITLES: Record<Market, string> = {
 };
 
 /** How far each alternate line sits from the main one, and the winning-margin cut points. Also in book.sql. */
-export const ALT_SPREAD_STEPS = [-6, -3, 3, 6] as const;
-export const ALT_TOTAL_STEPS = [-10, -5, 5, 10] as const;
+export const ALT_SPREAD_STEPS = [-9, -6, -3, 3, 6, 9] as const;
+export const ALT_TOTAL_STEPS = [-15, -10, -5, 5, 10, 15] as const;
+/** Team totals: the main number, then a few above and below it. */
+export const TEAM_TOTAL_STEPS = [-8, -4, 4, 8] as const;
 export const MARGIN_BREAKS = [10, 25] as const;
 export type MarginBand = 'under10' | '10to25' | '25plus';
 export const MARGIN_BANDS: readonly MarginBand[] = ['under10', '10to25', '25plus'];
@@ -490,6 +492,10 @@ export interface WeekOutlook {
   loser: Record<string, number>;
   bestLine: number;
   bestOver: number;
+  /** Other numbers on the same questions, each with the chance of going over it. */
+  bestLadder: Array<{ line: number; over: number }>;
+  pointsLadder: Array<{ line: number; over: number }>;
+  lowestLadder: Array<{ line: number; over: number }>;
   nailbiter: number;
   /** Someone reaches BIG_SCORE; a team reaches BIG_LOSS and loses; someone beats `record`. */
   bigScore: number;
@@ -508,6 +514,24 @@ function medianLine(sorted: Float64Array): { line: number; over: number } {
   let above = 0;
   for (const value of sorted) if (value > line) above++;
   return { line, over: above / sorted.length };
+}
+
+/** Quantiles of a sorted sample that give the other numbers on a question: a few below the middle, a few above. */
+const LADDER_SPREAD = [0.15, 0.3, 0.7, 0.85] as const;
+
+/** Half-point numbers away from `main`, each with the share of the sample above it. */
+function ladderLines(sorted: Float64Array, main: number): Array<{ line: number; over: number }> {
+  const seen = new Set<number>([main]);
+  const out: Array<{ line: number; over: number }> = [];
+  for (const q of LADDER_SPREAD) {
+    const line = halfPoint(sorted[Math.min(sorted.length - 1, Math.floor(q * sorted.length))]);
+    if (seen.has(line)) continue;
+    seen.add(line);
+    let above = 0;
+    for (const value of sorted) if (value > line) above++;
+    out.push({ line, over: above / sorted.length });
+  }
+  return out;
 }
 
 /** One week on its own: every score is an independent normal draw. */
@@ -602,6 +626,9 @@ export function simulateWeek(
     loser: share(loser),
     bestLine,
     bestOver: above / draws,
+    bestLadder: ladderLines(best, bestLine),
+    pointsLadder: ladderLines(sum, medianLine(sum).line),
+    lowestLadder: ladderLines(floor, medianLine(floor).line),
     nailbiter: close / draws,
     bigScore: bigScore / draws,
     bigLoss: bigLoss / draws,
@@ -653,6 +680,11 @@ function twoWay(market: Market, picks: [string, string], p: number, line: number
   return implied <= MAX_PROP_IMPLIED ? [makeLine(market, null, picks[rare], implied, line)] : [];
 }
 
+/** The other numbers on a weekly over/under. Each number is its own pick, `over|line` and `under|line`. */
+function ladder(market: Market, rungs: ReadonlyArray<{ line: number; over: number }>): BoardLine[] {
+  return rungs.flatMap((r) => twoWay(market, [`over|${r.line}`, `under|${r.line}`], r.over, r.line));
+}
+
 /** A long shot only the "yes" side of which is safe to sell. */
 function yesOnly(market: Market, p: number, line: number | null = null): BoardLine[] {
   const implied = futureImplied(p);
@@ -686,10 +718,15 @@ function gameExtras(g: Game, model: GameModel): BoardLine[] {
     [g.teamAId, model.a],
     [g.teamBId, model.b],
   ] as const) {
-    const line = halfPoint(team.expectedFinal);
-    const over = normalCdf((team.expectedFinal - line) / (team.sigmaRem || 1e-9));
-    out.push(...extraLine('team_total', g.id, `${id}|over`, over, line));
-    out.push(...extraLine('team_total', g.id, `${id}|under`, 1 - over, line));
+    const main = halfPoint(team.expectedFinal);
+    for (const step of [0, ...TEAM_TOTAL_STEPS]) {
+      const line = main + step;
+      const over = normalCdf((team.expectedFinal - line) / (team.sigmaRem || 1e-9));
+      // The main number keeps the plain pick. Every other number carries its own, so each is a separate line.
+      const tail = step === 0 ? '' : `|${line}`;
+      out.push(...extraLine('team_total', g.id, `${id}|over${tail}`, over, line));
+      out.push(...extraLine('team_total', g.id, `${id}|under${tail}`, 1 - over, line));
+    }
   }
 
   // The main spread, moved a few points each way. Both sides of every number.
@@ -766,9 +803,12 @@ export function buildBoard(
       }
     }
     lines.push(...twoWay('best_score', ['over', 'under'], outlook.bestOver, outlook.bestLine));
+    lines.push(...ladder('best_score', outlook.bestLadder));
     lines.push(...twoWay('nailbiter', ['yes', 'no'], outlook.nailbiter, null));
     lines.push(...twoWay('week_points', ['over', 'under'], outlook.points.over, outlook.points.line));
+    lines.push(...ladder('week_points', outlook.pointsLadder));
     lines.push(...twoWay('lowest_score', ['over', 'under'], outlook.lowest.over, outlook.lowest.line));
+    lines.push(...ladder('lowest_score', outlook.lowestLadder));
     lines.push(...twoWay('closest_game', ['over', 'under'], outlook.closest.over, outlook.closest.line));
     lines.push(...twoWay('upsets', ['over', 'under'], outlook.upsets.over, outlook.upsets.line));
     // So far, the average of the model and how often it has really happened.
@@ -1062,7 +1102,7 @@ export function describeBet(
   }
   const game = bet.gameId ? games.find((g) => g.id === bet.gameId) : undefined;
   const matchup = game ? `${name(game.teamAId)} vs ${name(game.teamBId)}` : '';
-  const side = bet.pick === 'over' ? 'Over' : 'Under';
+  const side = bet.pick.startsWith('over') ? 'Over' : 'Under';
   const answer = bet.pick === 'yes' ? 'Yes' : 'No';
   const title = MARKET_TITLES[bet.market];
   switch (bet.market) {
@@ -1156,6 +1196,8 @@ export interface BoardChanges {
 }
 
 const NUMBER_MARKETS: readonly Market[] = ['spread', 'total', 'best_score'];
+/** Weekly over/unders that also post other numbers. */
+export const WEEK_LADDERS = ['best_score', 'week_points', 'lowest_score'] as const;
 
 /**
  * Compares the lines bettors see now with the lines this page would post.
@@ -1177,7 +1219,8 @@ export function boardChanges(
     count += 1;
   };
   const num = (value: number | null) => (value === null ? '' : formatLine(value));
-  const side = (l: BoardLine) => (l.pick === 'over' ? 'Over' : l.pick === 'under' ? 'Under' : name(l.pick));
+  const side = (l: BoardLine) =>
+    l.pick.startsWith('over') ? 'Over' : l.pick.startsWith('under') ? 'Under' : name(l.pick);
   const describe = (l: BoardLine) => describeBet(l, week, games, name);
   const sectionOf = (l: BoardLine) => {
     if (l.gameId) {
@@ -1193,10 +1236,12 @@ export function boardChanges(
     return `${MARKET_TITLES[l.market]}: ${describe(l).title}`;
   };
 
+  // The other numbers on a weekly over/under (`over|line`) are many, so they are reported as counts.
+  const isRung = (l: BoardLine) => (WEEK_LADDERS as readonly string[]).includes(l.market) && l.pick.includes('|');
   // A spread or total is one move for both sides, so each game is reported once.
   const numbered = new Map<string, BoardLine[]>();
   for (const l of next) {
-    if (!NUMBER_MARKETS.includes(l.market) || !before.has(l.key)) continue;
+    if (!NUMBER_MARKETS.includes(l.market) || !before.has(l.key) || isRung(l)) continue;
     const id = `${l.market}:${l.gameId ?? ''}`;
     numbered.set(id, [...(numbered.get(id) ?? []), l]);
   }
@@ -1222,8 +1267,14 @@ export function boardChanges(
   const extraNew = new Map<Market, number>();
   const extraGone = new Map<Market, number>();
   const extraMoved = new Map<string, number>();
+  let rungsMoved = 0;
   for (const l of next) {
     const b = before.get(l.key);
+    if (isRung(l)) {
+      if (!b) extraNew.set(l.market, (extraNew.get(l.market) ?? 0) + 1);
+      else if (b.price !== l.price || b.line !== l.line) rungsMoved++;
+      continue;
+    }
     if (isExtra(l)) {
       if (!b) extraNew.set(l.market, (extraNew.get(l.market) ?? 0) + 1);
       else if (b.price !== l.price || b.line !== l.line) {
@@ -1244,10 +1295,15 @@ export function boardChanges(
     add(g ? sectionOf({ gameId } as BoardLine) : 'Game', `More bets: ${n} ${n === 1 ? 'price' : 'prices'} changed`);
     count += n - 1;
   }
+  if (rungsMoved) {
+    add('Weekly props', `More numbers: ${rungsMoved} ${rungsMoved === 1 ? 'price' : 'prices'} changed`);
+    count += rungsMoved - 1;
+  }
   const dropped: string[] = [];
   for (const l of posted) {
     if (after.has(l.key)) continue;
-    if (isExtra(l)) extraGone.set(l.market, (extraGone.get(l.market) ?? 0) + 1);
+    if (isRung(l)) extraGone.set(l.market, (extraGone.get(l.market) ?? 0) + 1);
+    else if (isExtra(l)) extraGone.set(l.market, (extraGone.get(l.market) ?? 0) + 1);
     else dropped.push(`${label(l)} (was ${formatPrice(l.price)})`);
   }
   const plural = (n: number) => `${n} ${n === 1 ? 'line' : 'lines'}`;

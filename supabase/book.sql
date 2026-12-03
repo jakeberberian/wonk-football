@@ -306,7 +306,7 @@ begin
       where x.id = any (ids);
     if b.market = 'best_score' then
       if best = b.line then return 'void'; end if;
-      return case when (best > b.line) = (b.pick = 'over') then 'won' else 'lost' end;
+      return case when (best > b.line) = (split_part(b.pick, '|', 1) = 'over') then 'won' else 'lost' end;
     end if;
     -- Over or under on a number for the whole week: all the points, the lowest score,
     -- the smallest margin, or how many posted underdogs (a plus spread) won.
@@ -323,7 +323,7 @@ begin
                                 or (e ->> 'pick' = x.team_b and x.score_b > x.score_a))))
         end;
       if mine = b.line then return 'void'; end if;
-      return case when (mine > b.line) = (b.pick = 'over') then 'won' else 'lost' end;
+      return case when (mine > b.line) = (split_part(b.pick, '|', 1) = 'over') then 'won' else 'lost' end;
     end if;
     if b.market in ('nailbiter', 'two_hundred', 'loses_150', 'week_high') then
       if b.market = 'nailbiter' then
@@ -549,7 +549,7 @@ begin
   if coalesce(array_length(ids, 1), 0) <> expected then
     return jsonb_build_object('error', format('Week %s needs all %s matchups entered first.', p_week, expected));
   end if;
-  if jsonb_typeof(p_lines) is distinct from 'array' or jsonb_array_length(p_lines) not between 1 and 600 then
+  if jsonb_typeof(p_lines) is distinct from 'array' or jsonb_array_length(p_lines) not between 1 and 900 then
     return jsonb_build_object('error', 'The lines are missing or malformed.');
   end if;
 
@@ -579,7 +579,10 @@ begin
       end if;
     elsif m in ('team_total', 'alt_spread', 'alt_total', 'margin') then
       select * into g from games where id = gid and week = p_week;
-      if not found or pick !~ '^[^|]+[|][^|]+$'
+      if not found or pick !~ '^[^|]+[|][^|]+$' and not (m = 'team_total' and pick ~ '^[^|]+[|](over|under)[|]-?[0-9]+([.][0-9]+)?$')
+         or (m = 'team_total' and split_part(pick, '|', 3) <> ''
+             and case when split_part(pick, '|', 3) ~ '^-?[0-9]+([.][0-9]+)?$'
+                      then split_part(pick, '|', 3)::numeric is distinct from line else true end)
          or (m <> 'margin' and (line is null or abs(line - trunc(line)) <> 0.5))
          or (m = 'margin' and line is not null)
          or (m in ('team_total', 'alt_spread', 'margin') and split_part(pick, '|', 1) not in (g.team_a, g.team_b))
@@ -620,7 +623,11 @@ begin
         return jsonb_build_object('error', 'An exact-finish line is malformed.');
       end if;
     elsif m in ('best_score', 'week_points', 'lowest_score', 'closest_game', 'upsets') then
-      if gid is not null or pick not in ('over', 'under') or line is null or abs(line - trunc(line)) <> 0.5 then
+      if gid is not null or line is null or abs(line - trunc(line)) <> 0.5
+         or not (pick in ('over', 'under')
+                 or (m in ('best_score', 'week_points', 'lowest_score') and pick ~ '^(over|under)[|]-?[0-9]+([.][0-9]+)?$'
+                     and case when split_part(pick, '|', 2) ~ '^-?[0-9]+([.][0-9]+)?$'
+                              then split_part(pick, '|', 2)::numeric = line else false end)) then
         return jsonb_build_object('error', 'A weekly line is malformed.');
       end if;
     elsif m in ('week_high', 'season_high') then
@@ -829,7 +836,7 @@ begin
         return jsonb_build_object('reason', 'That line is off the board.');
       end if;
       -- Points the number we hold is better than today's, in the bettor's favour.
-      pts := case when mk = 'spread' or pos ->> 'pick' = 'under' then (pos ->> 'line')::numeric - (cur ->> 'line')::numeric
+      pts := case when mk = 'spread' or split_part(pos ->> 'pick', '|', 1) = 'under' then (pos ->> 'line')::numeric - (cur ->> 'line')::numeric
                   else (cur ->> 'line')::numeric - (pos ->> 'line')::numeric end;
     elsif (pos ->> 'line')::numeric is distinct from (cur ->> 'line')::numeric then
       return jsonb_build_object('reason', 'That line has changed.');
@@ -862,6 +869,8 @@ language sql immutable as $$
     -- Each alternate number stands alone. Over and under on one team's total share a pool.
     when m in ('alt_spread', 'alt_total') then m || ':' || coalesce(g, '') || ':' || pk
     when m = 'team_total' then m || ':' || coalesce(g, '') || ':' || split_part(pk, '|', 1)
+    -- A weekly over/under: each number is its own pool, over and under together.
+    when m in ('best_score', 'week_points', 'lowest_score') then m || ':' || coalesce(ln::text, '')
     when m in ('playoffs', 'bye', 'final') then m || ':' || pk
     -- Either order of two teams is one pool, and everything on one team's standing is one.
     when m = 'h2h' then m || ':' || least(split_part(pk, '|', 1), split_part(pk, '|', 2))

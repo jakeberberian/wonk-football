@@ -82,7 +82,7 @@ export function BetManager({
           rosterAsOf={rosterAsOf}
         />
       )}
-      {section === 'people' && <People teams={teams} act={act} me={state.me?.teamId ?? ''} />}
+      {section === 'people' && <People teams={teams} act={act} me={state.me?.teamId ?? ''} state={state} />}
     </div>
   );
 }

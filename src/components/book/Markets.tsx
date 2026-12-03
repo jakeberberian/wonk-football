@@ -15,6 +15,7 @@ import {
   SPECIAL_MARKETS,
   type BoardLine,
   type Market,
+  WEEK_LADDERS,
 } from '../../lib/book';
 import { formatRecord } from '../../lib/format';
 import { formatLine } from '../../lib/odds';
@@ -165,23 +166,34 @@ function MoreBets({
         <div className="space-y-4 pb-1 pt-1">
           <section data-more-totals>
             <h3 className={heading}>Team totals</h3>
-            {[a, b].map((id) => (
-              <div key={id} className="grid grid-cols-[minmax(0,1fr)_5.5rem_5.5rem] items-center gap-1.5 py-0.5">
-                <span className="line-clamp-2 text-sm leading-tight">{teams[id].name}</span>
-                {(['over', 'under'] as const).map((way) => {
-                  const line = at('team_total', `${id}|${way}`);
-                  return (
-                    <PriceButton
-                      key={way}
-                      line={line}
-                      counter={counter}
-                      label={line ? `${way === 'over' ? 'O' : 'U'} ${line.line}` : undefined}
-                      describe={`${teams[id].name} ${way} ${line?.line ?? ''} points`}
-                    />
-                  );
-                })}
-              </div>
-            ))}
+            {[a, b].map((id) => {
+              // The main number has a plain pick; every other number carries its own after the way.
+              const numbers = [
+                ...new Set(mine.filter((l) => l.market === 'team_total' && l.pick.startsWith(`${id}|`)).map((l) => l.line ?? 0)),
+              ].sort((x, y) => x - y);
+              const mainNumber = mine.find((l) => l.market === 'team_total' && l.pick.startsWith(`${id}|`) && l.pick.split('|').length === 2)?.line;
+              return (
+                <div key={id} className="py-0.5" data-team-total={id}>
+                  <div className="line-clamp-2 pb-0.5 text-sm leading-tight">{teams[id].name}</div>
+                  {numbers.map((n) => (
+                    <div key={n} className="grid grid-cols-2 gap-1.5 py-0.5">
+                      {(['over', 'under'] as const).map((way) => {
+                        const line = at('team_total', n === mainNumber ? `${id}|${way}` : `${id}|${way}|${n}`);
+                        return (
+                          <PriceButton
+                            key={way}
+                            line={line}
+                            counter={counter}
+                            label={`${way === 'over' ? 'O' : 'U'} ${n}`}
+                            describe={`${teams[id].name} ${way} ${n} points`}
+                          />
+                        );
+                      })}
+                    </div>
+                  ))}
+                </div>
+              );
+            })}
           </section>
 
           {spreads.length > 0 && (
@@ -343,10 +355,11 @@ function Questions({
       {markets.map((market) => {
         const sides = lines
           .filter((l) => l.market === market)
-          .sort((x, y) => Number(x.pick === 'no' || x.pick === 'under') - Number(y.pick === 'no' || y.pick === 'under'));
+          .sort((x, y) => Number(x.pick === 'no' || x.pick.startsWith('under')) - Number(y.pick === 'no' || y.pick.startsWith('under')));
         if (!sides.length) return null;
         const record = market === 'season_high' || market === 'week_high' ? sides[0].line : null;
         const title = MARKET_TITLES[market];
+        const laddered = (WEEK_LADDERS as readonly string[]).includes(market);
         return (
           <li key={market} className="rounded-xl bg-card p-3" data-question={market}>
             <h3 className="mb-2 text-sm font-bold leading-snug">
@@ -356,15 +369,24 @@ function Questions({
               )}
               {HINTS[market] && <span className="block text-xs font-normal text-muted">{HINTS[market]}</span>}
             </h3>
-            <div className="grid grid-cols-2 gap-2">
-              {sides.map((line) => (
-                <PriceButton
-                  key={line.key}
-                  line={line}
-                  label={`${ANSWERS[line.pick]}${hasNumber(market) ? ` ${line.line?.toLocaleString('en-US')}` : ''}`}
-                  counter={counter}
-                  describe={title}
-                />
+            <div className="space-y-2">
+              {(laddered
+                ? [...new Set(sides.map((l) => l.line))].sort((x, y) => (x ?? 0) - (y ?? 0)).map((n) => sides.filter((l) => l.line === n))
+                : [sides]
+              ).map((row) => (
+                <div key={row[0].key} className="grid grid-cols-2 gap-2" data-number={laddered ? row[0].line : undefined}>
+                  {row
+                    .sort((x, y) => Number(x.pick.startsWith('under')) - Number(y.pick.startsWith('under')))
+                    .map((line) => (
+                      <PriceButton
+                        key={line.key}
+                        line={line}
+                        label={`${ANSWERS[line.pick.split('|')[0]]}${hasNumber(market) ? ` ${line.line?.toLocaleString('en-US')}` : ''}`}
+                        counter={counter}
+                        describe={title}
+                      />
+                    ))}
+                </div>
               ))}
             </div>
           </li>

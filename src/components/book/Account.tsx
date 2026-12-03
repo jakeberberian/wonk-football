@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import type { Reply } from '../../hooks/useBook';
 import {
   describeBet,
@@ -23,6 +23,7 @@ import type { Game } from '../../lib/types';
 import type { TeamInfo } from '../../lib/types';
 import { Segmented, type TeamLookup } from '../ui';
 import { formatDecimal, formatPrice } from '../../lib/odds';
+import { personBooks, riskLimits } from '../../lib/bookmaker';
 import { bucks, easternTime } from './parts';
 
 export type Act = (action: string, payload?: Record<string, unknown>) => Promise<Reply>;
@@ -661,20 +662,36 @@ export function BetFact({ act, teams, games }: { act: Act; teams: TeamLookup; ga
 }
 
 /** Who has made a PIN, who has been here lately, and a way to free a name. */
-export function People({ teams, act, me }: { teams: TeamLookup; act: Act; me: string }) {
+const signed = (n: number): string => `${n < 0 ? '−' : n > 0 ? '+' : ''}${bucks(Math.abs(n))}`;
+
+export function People({
+  teams,
+  act,
+  me,
+  state,
+}: {
+  teams: TeamLookup;
+  act: Act;
+  me: string;
+  state: BookState;
+}) {
   const [people, setPeople] = useState<AdminPerson[] | null>(null);
+  const [exposure, setExposure] = useState<{ picks: ExposurePick[]; parlays: ExposureParlays } | null>(null);
   const [error, setError] = useState('');
   const [confirming, setConfirming] = useState('');
   const [note, setNote] = useState('');
   const [now, setNow] = useState(() => Date.now());
 
   const load = useCallback(async () => {
-    const reply = await act('admin');
+    const [reply, open] = await Promise.all([act('admin'), act('exposure')]);
     setNow(Date.now());
     if (reply.error) setError(reply.error);
     else {
       setError('');
       setPeople(reply.people ?? []);
+      if (!open.error) {
+        setExposure({ picks: open.lines ?? [], parlays: open.parlays ?? { bets: 0, stake: 0, returns: 0, who: [] } });
+      }
     }
   }, [act]);
 
@@ -690,6 +707,11 @@ export function People({ teams, act, me }: { teams: TeamLookup; act: Act; me: st
     setNote(reply.error ?? `${teams[teamId].manager} can make a new PIN.`);
     await load();
   };
+
+  const book = useMemo(
+    () => (exposure ? personBooks(exposure.picks, exposure.parlays, state.board?.lines ?? [], riskLimits(state.settings)) : {}),
+    [exposure, state.board, state.settings],
+  );
 
   if (error) return <p className="text-sm font-semibold text-bad">{error}</p>;
   if (!people) return <p className="text-sm text-muted">Loading…</p>;
@@ -749,6 +771,14 @@ export function People({ teams, act, me }: { teams: TeamLookup; act: Act; me: st
                 'No PIN yet'
               )}
             </p>
+            {book[p.teamId] && (
+              <p className="mt-0.5 text-xs tabular-nums text-muted" data-person-book>
+                At risk {bucks(book[p.teamId].stake)} · Book EV{' '}
+                <b className={book[p.teamId].expected < 0 ? 'text-bad' : 'text-in'}>{signed(book[p.teamId].expected)}</b> · Best{' '}
+                <b className="text-in">{signed(book[p.teamId].stake)}</b> · Worst{' '}
+                <b className="text-bad">{signed(book[p.teamId].worst)}</b>
+              </p>
+            )}
           </li>
         ))}
       </ul>

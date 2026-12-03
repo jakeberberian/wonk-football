@@ -64,6 +64,8 @@ export function poolKey(market: Market, gameId: string | null, pick: string, lin
   if (market === 'alt_spread' || market === 'alt_total') return `${market}:${gameId ?? ''}:${pick}`;
   if (market === 'team_total') return `${market}:${gameId ?? ''}:${pick.split('|')[0]}`;
   if (market === 'margin') return `${market}:${gameId ?? ''}`;
+  // A weekly over/under: each number is its own pool, over and under together.
+  if (market === 'best_score' || market === 'week_points' || market === 'lowest_score') return `${market}:${line ?? ''}`;
   // Either order of two teams is one pool, and everything on one team's season line is one.
   if (market === 'h2h') return `${market}:${pick.split('|').sort().join('|')}`;
   if (market === 'season_wins' || market === 'season_rank' || market === 'season_finish') {
@@ -258,8 +260,7 @@ export function simulateBook(
 ): Scenario {
   const draws = options.draws ?? 6000;
   const byKey = new Map(board.map((l) => [l.key, l]));
-  const simKey = (market: Market, gameId: string | null, pick: string, line: number | null) =>
-    poolKey(market, gameId, pick, line) + (market === 'best_score' ? `|${line ?? ''}` : '');
+  const simKey = poolKey;
 
   // Chance of every line on the board, grouped by what settles together.
   const groups = new Map<string, Map<string, { p: number; returns: number }>>();
@@ -391,6 +392,53 @@ export function simulateBook(
     bins,
     swings,
   };
+}
+
+/** What one bettor's open bets mean for the book. All amounts are the book's result, so a loss is negative. */
+export interface PersonBook {
+  bets: number;
+  /** Their money at risk: what the book keeps if every open bet loses. */
+  stake: number;
+  /** The most the book pays if every open bet wins, never above zero. */
+  worst: number;
+  /** The average result for the book, from the posted prices with the margin taken out. */
+  expected: number;
+}
+
+/** Each bettor's open bets on their own, played forward the same way as the whole book. */
+export function personBooks(
+  picks: readonly ExposurePick[],
+  parlays: ExposureParlays | null,
+  board: readonly BoardLine[],
+  limits: RiskLimits,
+): Record<string, PersonBook> {
+  const ids = new Set<string>([
+    ...picks.flatMap((p) => p.who.map((w) => w.teamId)),
+    ...(parlays?.who ?? []).map((w) => w.teamId),
+  ]);
+  const out: Record<string, PersonBook> = {};
+  for (const id of ids) {
+    const mine: ExposurePick[] = picks.flatMap((p) => {
+      const who = p.who.filter((w) => w.teamId === id);
+      if (!who.length) return [];
+      return [{ ...p, who, bets: who.length, stake: who.reduce((n, w) => n + w.stake, 0), returns: who.reduce((n, w) => n + w.stake * w.decimal, 0) }];
+    });
+    const who = (parlays?.who ?? []).filter((w) => w.teamId === id);
+    const own: ExposureParlays = {
+      bets: who.length,
+      stake: who.reduce((n, w) => n + w.stake, 0),
+      returns: who.reduce((n, w) => n + w.stake * w.decimal, 0),
+      who,
+    };
+    const run = simulateBook(mine, own, board, limits, { draws: 1500 });
+    out[id] = {
+      bets: mine.reduce((n, p) => n + p.bets, 0) + who.length,
+      stake: run.handle,
+      worst: Math.min(0, run.ceiling),
+      expected: run.expected,
+    };
+  }
+  return out;
 }
 
 // ---------------------------------------------------------------------------

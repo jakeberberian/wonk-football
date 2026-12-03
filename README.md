@@ -162,7 +162,7 @@ underdogs win (an underdog is a team with a plus spread on the posted board). Th
 are priced from the same simulation as the main lines, so they need no extra
 modelling. They have their own $100-per-game limit apart from the spread, total and
 moneyline, share risk pools as in `book_risk_group`, can be sold back, and can't go in
-parlays. The same own-team rule applies. A board can now hold up to 600 lines.
+parlays. The same own-team rule applies. A board can now hold up to 900 lines.
 
 Weekly boost token: each team gets one boosted bet a week. It is a switch in the bet
 slip ("Use my boost"), good on one bet up to `maxStake` (default $25) on a game line,

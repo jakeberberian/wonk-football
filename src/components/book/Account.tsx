@@ -18,12 +18,11 @@ import {
   type ExposureParlays,
   type ExposurePick,
   type Market,
-  type OddsLogRow,
 } from '../../lib/book';
 import type { Game } from '../../lib/types';
 import type { TeamInfo } from '../../lib/types';
 import { Segmented, type TeamLookup } from '../ui';
-import { formatDecimal, formatLine, formatPrice } from '../../lib/odds';
+import { formatDecimal, formatPrice } from '../../lib/odds';
 import { bucks, easternTime } from './parts';
 
 export type Act = (action: string, payload?: Record<string, unknown>) => Promise<Reply>;
@@ -515,81 +514,6 @@ export function Liabilities({
   );
 }
 
-/** Every price and number the board has shown, newest first. */
-export function OddsHistory({ teams, games, act }: { teams: TeamLookup; games: readonly Game[]; act: Act }) {
-  const [log, setLog] = useState<OddsLogRow[] | null>(null);
-  const [error, setError] = useState('');
-  const [all, setAll] = useState(false);
-
-  const load = useCallback(async () => {
-    const reply = await act('oddslog');
-    if (reply.error) setError(reply.error);
-    else {
-      setError('');
-      setLog(reply.log ?? []);
-    }
-  }, [act]);
-
-  useEffect(() => {
-    void load();
-    const timer = window.setInterval(() => void load(), 30_000);
-    return () => window.clearInterval(timer);
-  }, [load]);
-
-  if (error) return <p className="text-sm font-semibold text-bad">{error}</p>;
-  if (!log) return <p className="text-sm text-muted">Loading…</p>;
-  if (!log.length) return <p className="text-sm text-muted" data-odds-log>No moves yet.</p>;
-  const name = (id: string) => teams[id]?.name ?? id;
-  // One row per line, with where it started, where it is now and how often it moved.
-  const lines = new Map<string, { latest: OddsLogRow; moves: number }>();
-  for (const r of log) {
-    const seen = lines.get(r.key);
-    if (seen) seen.moves += 1;
-    else lines.set(r.key, { latest: r, moves: 1 });
-  }
-  const rows = [...lines.values()];
-  const shown = all ? rows : rows.slice(0, 10);
-  const show = (line: number | null, price: number, market: string) =>
-    `${line === null ? '' : market === 'total' ? `${line} ` : `${formatLine(line)} `}${formatPrice(price)}`;
-  return (
-    <div data-odds-log>
-      <p className="text-sm text-muted">
-        {rows.length} {rows.length === 1 ? 'line has' : 'lines have'} moved
-      </p>
-      <ul>
-        {shown.map(({ latest: r, moves }) => {
-          const text = describeBet(r, r.week, games, name);
-          return (
-            <li key={r.key} className="border-t border-line py-2">
-              <div className="flex items-start justify-between gap-3">
-                <p className="min-w-0 text-sm">
-                  <span className="block font-semibold leading-tight">{text.title}</span>
-                  <span className="block text-xs text-muted">{text.detail}</span>
-                </p>
-                <p className="shrink-0 text-right text-sm tabular-nums">
-                  <span className="block font-bold">
-                    <span className="font-normal text-muted">{show(r.postedLine, r.postedPrice, r.market)} →</span>{' '}
-                    {show(r.line, r.price, r.market)}
-                  </span>
-                  <span className="block text-xs text-muted">
-                    {moves > 1 ? `${moves} moves · ` : ''}
-                    {easternTime(r.at)}
-                  </span>
-                </p>
-              </div>
-            </li>
-          );
-        })}
-      </ul>
-      {rows.length > 10 && (
-        <button type="button" onClick={() => setAll(!all)} className="min-h-10 text-sm font-semibold text-accent">
-          {all ? 'Show fewer' : `Show all ${rows.length}`}
-        </button>
-      )}
-    </div>
-  );
-}
-
 const RESULT_WORDS: Record<BetFactRow['result'], string> = {
   open: 'Open',
   won: 'Won',
@@ -850,16 +774,13 @@ export function WhatMoved({ changes }: { changes: BoardChanges }) {
   };
   return (
     <div className="space-y-2" data-what-moved>
-      <div className="flex items-center justify-between gap-2">
-        <h4 className="text-sm font-bold">
-          If you re-post <span className="font-normal text-muted">· {changes.count} {changes.count === 1 ? 'line moves' : 'lines move'}</span>
-        </h4>
-        {changes.count > 0 && (
+      {changes.count > 0 && (
+        <div className="flex justify-end">
           <button type="button" onClick={copy} className="min-h-10 rounded-full border border-line px-4 text-sm font-bold">
             {copied ? 'Copied' : 'Copy'}
           </button>
-        )}
-      </div>
+        </div>
+      )}
       {changes.count === 0 ? (
         <p className="text-sm text-muted">Nothing would move. Today’s prices match what bettors see now.</p>
       ) : (

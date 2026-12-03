@@ -5,15 +5,14 @@ import type { Reply } from '../../hooks/useBook';
 import { WEEK_MARKETS, type BoardChanges, type BookState } from '../../lib/book';
 import type { Game } from '../../lib/types';
 import { Segmented, type TeamLookup } from '../ui';
-import { BetFact, Liabilities, needsLines, OddsHistory, People, PRIMARY, WhatMoved, type Act } from './Account';
+import { BetFact, needsLines, People, PRIMARY, WhatMoved, type Act } from './Account';
 import { Bookmaker } from './Bookmaker';
-import { ExposureView } from './Exposure';
+import { ExposurePage } from './Exposure';
+import { Prices } from './Prices';
 
-type Section = 'overview' | 'lines' | 'bets' | 'people';
-type BetView = 'all' | 'risk' | 'market' | 'pick' | 'rooting';
-type LinesView = 'post' | 'controls' | 'history';
+type Section = 'overview' | 'exposure' | 'bets' | 'lines' | 'people';
 
-/** The commissioner's workspace: post lines, watch liabilities and odds, see every bet, manage people. */
+/** The commissioner's workspace: the book at a glance, what it could lose, every bet, the lines, and the people. */
 export function BetManager({
   state,
   teams,
@@ -47,12 +46,15 @@ export function BetManager({
         compact
         options={[
           { value: 'overview', label: 'Overview' },
-          { value: 'lines', label: needsLines(state) ? 'Lines •' : 'Lines' },
+          { value: 'exposure', label: 'Exposure' },
           { value: 'bets', label: 'Bets' },
+          { value: 'lines', label: needsLines(state) ? 'Lines •' : 'Lines' },
           { value: 'people', label: 'People' },
         ]}
       />
       {section === 'overview' && <Bookmaker state={state} games={games} teams={teams} act={act} />}
+      {section === 'exposure' && <ExposurePage state={state} teams={teams} games={games} act={act} />}
+      {section === 'bets' && <BetFact act={act} teams={teams} games={games} />}
       {section === 'lines' && (
         <Lines
           state={state}
@@ -65,13 +67,12 @@ export function BetManager({
           rosterAsOf={rosterAsOf}
         />
       )}
-      {section === 'bets' && <Bets state={state} teams={teams} games={games} act={act} />}
       {section === 'people' && <People teams={teams} act={act} me={state.me?.teamId ?? ''} />}
     </div>
   );
 }
 
-/** Everything about the lines, in three views: post them, set the rules, look back at how they moved. */
+/** The lines: post them, see where every selection opened and sits now, and set the rules. */
 function Lines({
   state,
   teams,
@@ -91,36 +92,26 @@ function Lines({
   changes: BoardChanges | null;
   rosterAsOf: string | null;
 }) {
-  const [view, setView] = useState<LinesView>('post');
   return (
-    <div className="space-y-4" data-lines-section>
-      <Segmented
-        label="Lines views"
-        value={view}
-        onChange={setView}
-        compact
-        options={[
-          { value: 'post', label: 'Post' },
-          { value: 'controls', label: 'Controls' },
-          { value: 'history', label: 'History' },
-        ]}
-      />
-      {view === 'post' && (
-        <PostLines state={state} onPost={onPost} canPrice={canPrice} rosterAsOf={rosterAsOf} />
+    <div className="space-y-5" data-lines-section>
+      <PostLines state={state} onPost={onPost} canPrice={canPrice} rosterAsOf={rosterAsOf} />
+      {changes && changes.count > 0 && state.board && !state.board.stale && (
+        <details data-if-repost>
+          <summary className="min-h-10 cursor-pointer py-2 text-sm font-semibold text-muted">
+            If you re-post · {changes.count} {changes.count === 1 ? 'line moves' : 'lines move'}
+          </summary>
+          <WhatMoved changes={changes} />
+        </details>
       )}
-      {view === 'controls' && (
-        <div className="space-y-5">
+      <Prices state={state} teams={teams} games={games} act={act} />
+      <details data-controls>
+        <summary className="min-h-10 cursor-pointer py-2 text-sm font-bold">Controls</summary>
+        <div className="space-y-5 pt-2">
           <HoldGames state={state} teams={teams} games={games} act={act} />
           <BoostSetup state={state} act={act} />
           <LineRules state={state} act={act} />
         </div>
-      )}
-      {view === 'history' && (
-        <div className="space-y-4" data-lines-history>
-          {changes && changes.count > 0 && <WhatMoved changes={changes} />}
-          <OddsHistory teams={teams} games={games} act={act} />
-        </div>
-      )}
+      </details>
     </div>
   );
 }
@@ -415,51 +406,3 @@ function LineRules({ state, act }: { state: BookState; act: Act }) {
   );
 }
 
-/** Every bet, newest first, and the book's open money seen four ways: risk, by market, by pick and by outcome. */
-function Bets({
-  state,
-  teams,
-  games,
-  act,
-}: {
-  state: BookState;
-  teams: TeamLookup;
-  games: readonly Game[];
-  act: Act;
-}) {
-  const [view, setView] = useState<BetView>('all');
-  return (
-    <div className="space-y-3" data-bets-section>
-      <Segmented
-        label="Bets views"
-        value={view}
-        onChange={setView}
-        compact
-        options={[
-          { value: 'all', label: 'All bets' },
-          { value: 'risk', label: 'Risk' },
-          { value: 'market', label: 'By market' },
-          { value: 'pick', label: 'By pick' },
-          { value: 'rooting', label: 'Rooting' },
-        ]}
-      />
-      {view === 'all' && <BetFact act={act} teams={teams} games={games} />}
-      {view === 'risk' && (
-        <div className="space-y-4" data-liability-section>
-          <ExposureView kind="flags" state={state} teams={teams} games={games} act={act} />
-          <Liabilities
-            teams={teams}
-            games={games}
-            act={act}
-            board={state.board?.lines ?? []}
-            bought={state.settings.cashout?.futures ?? []}
-            held={state.settings.risk?.hold ?? []}
-          />
-        </div>
-      )}
-      {view === 'market' && <ExposureView kind="market" state={state} teams={teams} games={games} act={act} />}
-      {view === 'pick' && <ExposureView kind="pick" state={state} teams={teams} games={games} act={act} />}
-      {view === 'rooting' && <ExposureView kind="rooting" state={state} teams={teams} games={games} act={act} />}
-    </div>
-  );
-}

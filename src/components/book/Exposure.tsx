@@ -5,10 +5,10 @@ import { describeBet, MARKET_TITLES, type BookState, type ExposureParlays, type 
 import { buildPools, parlayLegs, riskLimits, type Pool, type PoolPick } from '../../lib/bookmaker';
 import type { Game } from '../../lib/types';
 import type { TeamLookup } from '../ui';
-import type { Act } from './Account';
+import { Liabilities, type Act } from './Account';
 import { bucks } from './parts';
 
-export type ExposureKind = 'flags' | 'market' | 'pick' | 'rooting';
+export type ExposureKind = 'flags' | 'market' | 'rooting';
 
 interface Loaded {
   picks: ExposurePick[];
@@ -78,25 +78,63 @@ function Row({
   );
 }
 
-/** One of the open-money views: what is flagged, and the money by market, by pick, and by outcome. */
-export function ExposureView({
-  kind,
+/** Everything the book has open, in one scroll: what is flagged, who to root for, the money by market, then each line. */
+export function ExposurePage({
   state,
   teams,
   games,
   act,
 }: {
-  kind: ExposureKind;
   state: BookState;
   teams: TeamLookup;
   games: readonly Game[];
   act: Act;
 }) {
-  const { data, error } = useExposure(act);
-  const [all, setAll] = useState(false);
-  if (error) return <p className="text-sm font-semibold text-bad">{error}</p>;
-  if (!data) return <p className="text-sm text-muted">Loading…</p>;
-  if (!data.picks.length && !data.parlays.bets) return <p className="text-sm text-muted" data-exposure-empty>No open bets.</p>;
+  const exposure = useExposure(act);
+  if (exposure.error) return <p className="text-sm font-semibold text-bad">{exposure.error}</p>;
+  if (!exposure.data) return <p className="text-sm text-muted">Loading…</p>;
+  if (!exposure.data.picks.length && !exposure.data.parlays.bets) {
+    return (
+      <p className="text-sm text-muted" data-exposure-empty>
+        No open bets.
+      </p>
+    );
+  }
+  return (
+    <div className="space-y-5" data-exposure-page>
+      <ExposureView kind="flags" state={state} teams={teams} games={games} exposure={exposure} />
+      <ExposureView kind="rooting" state={state} teams={teams} games={games} exposure={exposure} />
+      <ExposureView kind="market" state={state} teams={teams} games={games} exposure={exposure} />
+      <section data-liability-section>
+        <h3 className="text-sm font-bold">By line</h3>
+        <Liabilities
+          teams={teams}
+          games={games}
+          act={act}
+          board={state.board?.lines ?? []}
+          bought={state.settings.cashout?.futures ?? []}
+          held={state.settings.risk?.hold ?? []}
+        />
+      </section>
+    </div>
+  );
+}
+
+function ExposureView({
+  kind,
+  state,
+  teams,
+  games,
+  exposure,
+}: {
+  kind: ExposureKind;
+  state: BookState;
+  teams: TeamLookup;
+  games: readonly Game[];
+  exposure: { data: Loaded | null; error: string };
+}) {
+  const { data, error } = exposure;
+  if (error || !data || (!data.picks.length && !data.parlays.bets)) return null;
 
   const limits = riskLimits(state.settings);
   const pools = buildPools(data.picks, limits);
@@ -171,6 +209,7 @@ export function ExposureView({
     const rows = [...markets.values()].sort((a, b) => b.worst - a.worst || b.handle - a.handle);
     return (
       <div data-by-market>
+        <h3 className="text-sm font-bold">By market</h3>
         <ul>
           {rows.map((r) => (
             <Row
@@ -188,40 +227,9 @@ export function ExposureView({
     );
   }
 
-  // Every pick the book has taken, with what the book makes or loses if it wins.
   const picks = pools.flatMap((pool) => pool.picks.map((p) => ({ pool, p })));
-  if (kind === 'pick') {
-    const rows = [...picks].sort((a, b) => a.p.net - b.p.net || b.p.stake - a.p.stake);
-    const shown = all ? rows : rows.slice(0, 12);
-    return (
-      <div data-by-pick>
-        <ul>
-          {shown.map(({ pool, p }) => {
-            const text = describe(p, pool.week);
-            return (
-              <Row
-                key={`${pool.key}|${p.pick}|${p.line ?? ''}`}
-                title={text.title}
-                detail={text.detail}
-                value={signed(p.net)}
-                note={`${bucks(p.stake)} on it`}
-                tone={p.net < 0 ? 'bad' : p.net > 0 ? 'in' : undefined}
-              />
-            );
-          })}
-        </ul>
-        {rows.length > 12 && (
-          <button type="button" onClick={() => setAll(!all)} className="min-h-10 text-sm font-semibold text-accent">
-            {all ? 'Show fewer' : `Show all ${rows.length}`}
-          </button>
-        )}
-        <p className="mt-1 text-xs text-muted">What you make or lose if that pick wins.</p>
-      </div>
-    );
-  }
-
-  const against = picks.filter(({ p }) => p.net < 0).sort((a, b) => a.p.net - b.p.net).slice(0, 8);
-  const forYou = picks.filter(({ p }) => p.net > 0).sort((a, b) => b.p.net - a.p.net).slice(0, 8);
+  const against = picks.filter(({ p }) => p.net < 0).sort((a, b) => a.p.net - b.p.net).slice(0, 6);
+  const forYou = picks.filter(({ p }) => p.net > 0).sort((a, b) => b.p.net - a.p.net).slice(0, 6);
   const legs = parlayLegs(data.parlays).slice(0, 5);
   const list = (rows: typeof picks) => (
     <ul>
@@ -240,7 +248,7 @@ export function ExposureView({
     </ul>
   );
   return (
-    <div className="space-y-4" data-rooting>
+    <div className="space-y-3" data-rooting>
       <section>
         <h3 className="text-sm font-bold">Root against</h3>
         {against.length ? list(against) : <p className="text-sm text-muted">Nothing costs you money.</p>}

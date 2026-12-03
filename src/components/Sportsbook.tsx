@@ -169,8 +169,7 @@ export function Sportsbook({
       if (status === 'error' && !state) return null;
       return (
         <p className="rounded-xl bg-card p-4 text-sm">
-          {state?.nextWeek ? `Week ${state.nextWeek} lines aren’t up yet.` : 'No lines are up right now.'} Check back
-          once the latest final scores are in.
+          {state?.nextWeek ? `Week ${state.nextWeek} lines aren’t up yet.` : 'No lines are up right now.'}
         </p>
       );
     }
@@ -339,7 +338,7 @@ export function Sportsbook({
           />
           {parlaying && (
             <p className="text-sm text-muted">
-              Tap {PARLAY.minLegs} or {PARLAY.maxLegs} prices from different matchups. Every leg has to win.
+              Tap {PARLAY.minLegs} or {PARLAY.maxLegs} prices from different matchups.
             </p>
           )}
         </div>
@@ -369,36 +368,24 @@ export function Sportsbook({
             Everyone starts with ${settings.bankroll.toLocaleString('en-US')} Wonk Bucks. No real money.
           </li>
           <li>
-            Limit of ${settings.maxStake} on each game or champion pick, and ${settings.maxPropStake} on each prop or
-            other future or special.
+            Limits: ${settings.maxStake} on a game or champion pick, ${settings.maxPropStake} on anything else.
           </li>
           <li>
-            Parlays: {PARLAY.minLegs} or {PARLAY.maxLegs} game lines from different matchups in the same week. No props
-            or futures. ${settings.maxParlayStake} a week on parlays in total.
+            Parlays: {PARLAY.minLegs} or {PARLAY.maxLegs} game lines from different matchups. ${settings.maxParlayStake} a
+            week in total.
           </li>
-          <li>If a parlay leg is refunded, the legs left are priced again.</li>
-          <li>A bet keeps the price it was placed at and can’t be cancelled.</li>
+          <li>A bet keeps its price and can’t be cancelled.</li>
           {state?.settings.boost?.enabled && (
             <li>
-              Weekly boost: once a week, turn on your boost in the bet slip for a bigger win on a bet of $
-              {state.settings.boost.maxStake ?? 25} or less. Not on parlays or futures, and a boosted bet can’t be cashed out.
+              Boost: once a week, up to ${state.settings.boost.maxStake ?? 25} on a single bet. Not for parlays or cash out.
             </li>
           )}
-          <li>
-            Cash out: before betting closes, an open game or weekly bet can be sold back for its current worth less a 20%
-            fee, and you give up the win. Season-long bets can’t be cashed out unless the commissioner opens one up. A
-            cashed-out bet still counts toward its limit. Cash out opens a few minutes after a bet.
-          </li>
-          <li>Betting closes at the week’s first NFL kickoff, or sooner if a score changes.</li>
-          <li>
-            No betting against your own team. In your own game you can only bet your team to win, and you can’t bet
-            yourself to have the week’s lowest score or to finish last.
-          </li>
-          <li>Everything else is open, including futures on the team you’re playing.</li>
-          <li>Other people see your bets after that week closes.</li>
-          <li>Bets settle when final scores are entered. A tie on a game bet is refunded.</li>
-          <li>Highest and lowest scorer count teams with a matchup that week. Teams tied for it all win.</li>
-          <li>The commissioner can cancel an obvious pricing mistake and refund it.</li>
+          <li>Cash out: before betting closes, sell a game or weekly bet back for its worth less 20%.</li>
+          <li>Betting closes at the week’s first kickoff, or sooner if a score changes.</li>
+          <li>No betting against your own team. In your own game, only your team to win. Futures on your own team are open.</li>
+          <li>Other people see your bets once the week closes.</li>
+          <li>Ties on game bets are refunded. Tied highest or lowest scorers all win.</li>
+          <li>The commissioner can cancel an obvious pricing mistake.</li>
           <li>Most Wonk Bucks after Week 17 picks their Week 1 opponent next season. Place at least one bet to qualify.</li>
         </ul>
       </details>

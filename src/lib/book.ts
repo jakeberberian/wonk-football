@@ -782,20 +782,21 @@ export function buildBoard(
   ];
   for (const [market, chance] of futures) {
     for (const id of Object.keys(sim.teams)) {
-      const p = chance(id);
-      // Nothing is offered on a result that never happened in the simulation.
+      let p = chance(id);
+      // A team still alive for the playoffs keeps a title price even when no simulated season ended that way.
+      if (p <= 0 && (market === 'champion' || market === 'final') && regularLeft && sim.teams[id].playoff > 0) p = 1e-4;
+      // Nothing else is offered on a result that never happened in the simulation.
       if (p <= 0) continue;
       const implied = futureImplied(p);
       if (implied > (market === 'champion' ? MAX_IMPLIED : MAX_PROP_IMPLIED)) continue;
-      // Longer than the longest futures price is a result nobody should be quoted on.
-      if (pricesLongerThan(implied, LONGEST_FUTURE_PRICE)) continue;
+      // A long shot is quoted at the longest futures price, never left off.
       lines.push(makeLine(market, null, id, implied));
     }
   }
   if (!titleGameSet) {
     for (const final of season.finals.slice(0, MATCHUPS_OFFERED)) {
       const implied = futureImplied(final.p);
-      if (final.p >= 0.005 && implied <= MAX_PROP_IMPLIED && !pricesLongerThan(implied, LONGEST_FUTURE_PRICE)) {
+      if (final.p >= 0.005 && implied <= MAX_PROP_IMPLIED) {
         lines.push(makeLine('matchup', null, final.teamIds.join('|'), implied));
       }
     }

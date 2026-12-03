@@ -186,7 +186,7 @@ Pricing lives in `src/lib/odds.ts`:
 - The house edge is smallest at 50/50 and grows toward long shots, with a bigger
   curve for props and a bigger one again for futures. Even spreads, totals and
   moneylines are -120. An even yes-or-no prop is -170.
-- Nothing pays longer than +2500, except futures, which go up to +5000. A future whose true price is longer than +5000 isn’t offered. Parlays stop at +2500.
+- Nothing pays longer than +2500, except futures, which go up to +10000. A future whose true price is longer than +10000 isn’t offered. Parlays stop at +2500.
 - A parlay keeps a margin off the multiplied payout: 20% with two legs, 30% with
   three, plus 5 points each time the payout doubles past 4x, up to 50%. So long
   shots pay the least of their fair price. `supabase/book.sql` repeats this math,

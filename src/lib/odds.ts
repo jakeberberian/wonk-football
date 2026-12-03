@@ -30,8 +30,8 @@ export const CURVES = {
 
 /** The longest price offered on anything. It also limits how much one hit can win. */
 export const LONGEST_PRICE = 2_500;
-/** Futures can go longer. A champion at 80-1 is a real price. Parlays still stop at LONGEST_PRICE. */
-export const LONGEST_FUTURE_PRICE = 5_000;
+/** Futures can go longer: up to 100-1. Parlays still stop at LONGEST_PRICE. */
+export const LONGEST_FUTURE_PRICE = 10_000;
 /** The shortest price a favourite can be quoted at. */
 export const SHORTEST_PRICE = -10_000;
 /** If a side of a game is more likely than this after the edge, the winner market comes down. */

@@ -191,7 +191,7 @@ export function BetSlip({
               </div>
             )}
             <p className="text-xs text-muted">
-              ${boosted ? perBet : cap} limit {boosted ? 'with the boost' : 'here'}. You can put up to ${most}{boosted ? '' : ' more'} on it
+              Up to ${most}{boosted ? ' with the boost' : ''}
               {line.room !== undefined && line.room <= most ? ', the most the book will take on this line right now' : ''}.
             </p>
             {text !== '' && !valid && <p className="text-sm font-semibold text-bad">Enter $1 to ${most}.</p>}

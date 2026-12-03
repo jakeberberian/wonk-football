@@ -412,9 +412,7 @@ export function Liabilities({
         <b className="tabular-nums" data-handle>{bucks(handle)}</b> riding on open bets. Worst case if every line misses at
         once: <b className="tabular-nums text-bad" data-ceiling>{bucks(ceiling)}</b>.
       </p>
-      <p className="mt-0.5 text-xs text-muted">
-        Parlays count as if every one hits. Real losses should be far smaller.
-      </p>
+      <p className="mt-0.5 text-xs text-muted">Parlays counted as if every one hits.</p>
       <ul className="mt-2">
         {shown.map((g) => {
           const worst = g.results.reduce((a, b) => (b.net < a.net ? b : a));
@@ -540,27 +538,42 @@ export function OddsHistory({ teams, games, act }: { teams: TeamLookup; games: r
 
   if (error) return <p className="text-sm font-semibold text-bad">{error}</p>;
   if (!log) return <p className="text-sm text-muted">Loading…</p>;
-  if (!log.length) return <p className="text-sm text-muted" data-odds-log>No moves yet. Lines move once bets come in.</p>;
+  if (!log.length) return <p className="text-sm text-muted" data-odds-log>No moves yet.</p>;
   const name = (id: string) => teams[id]?.name ?? id;
-  const shown = all ? log : log.slice(0, 10);
+  // One row per line, with where it started, where it is now and how often it moved.
+  const lines = new Map<string, { latest: OddsLogRow; moves: number }>();
+  for (const r of log) {
+    const seen = lines.get(r.key);
+    if (seen) seen.moves += 1;
+    else lines.set(r.key, { latest: r, moves: 1 });
+  }
+  const rows = [...lines.values()];
+  const shown = all ? rows : rows.slice(0, 10);
   const show = (line: number | null, price: number, market: string) =>
-    `${line === null ? '' : market === 'total' ? `${line} ` : `${formatLine(line)} `}${formatPrice(price)} (${formatDecimal(price)})`;
+    `${line === null ? '' : market === 'total' ? `${line} ` : `${formatLine(line)} `}${formatPrice(price)}`;
   return (
     <div data-odds-log>
+      <p className="text-sm text-muted">
+        {rows.length} {rows.length === 1 ? 'line has' : 'lines have'} moved
+      </p>
       <ul>
-        {shown.map((r) => {
+        {shown.map(({ latest: r, moves }) => {
           const text = describeBet(r, r.week, games, name);
           return (
-            <li key={r.id} className="border-t border-line py-1.5">
+            <li key={r.key} className="border-t border-line py-2">
               <div className="flex items-start justify-between gap-3">
                 <p className="min-w-0 text-sm">
                   <span className="block font-semibold leading-tight">{text.title}</span>
                   <span className="block text-xs text-muted">{text.detail}</span>
                 </p>
                 <p className="shrink-0 text-right text-sm tabular-nums">
-                  <span className="block font-bold">{show(r.line, r.price, r.market)}</span>
+                  <span className="block font-bold">
+                    <span className="font-normal text-muted">{show(r.postedLine, r.postedPrice, r.market)} →</span>{' '}
+                    {show(r.line, r.price, r.market)}
+                  </span>
                   <span className="block text-xs text-muted">
-                    from {show(r.postedLine, r.postedPrice, r.market)} · {easternTime(r.at)}
+                    {moves > 1 ? `${moves} moves · ` : ''}
+                    {easternTime(r.at)}
                   </span>
                 </p>
               </div>
@@ -568,9 +581,9 @@ export function OddsHistory({ teams, games, act }: { teams: TeamLookup; games: r
           );
         })}
       </ul>
-      {log.length > 10 && (
+      {rows.length > 10 && (
         <button type="button" onClick={() => setAll(!all)} className="min-h-10 text-sm font-semibold text-accent">
-          {all ? 'Show fewer' : `Show all ${log.length}`}
+          {all ? 'Show fewer' : `Show all ${rows.length}`}
         </button>
       )}
     </div>
@@ -839,7 +852,7 @@ export function WhatMoved({ changes }: { changes: BoardChanges }) {
     <div className="space-y-2" data-what-moved>
       <div className="flex items-center justify-between gap-2">
         <h4 className="text-sm font-bold">
-          What’s moved {changes.count > 0 && <span className="font-normal text-muted">· {changes.count} {changes.count === 1 ? 'line' : 'lines'}</span>}
+          If you re-post <span className="font-normal text-muted">· {changes.count} {changes.count === 1 ? 'line moves' : 'lines move'}</span>
         </h4>
         {changes.count > 0 && (
           <button type="button" onClick={copy} className="min-h-10 rounded-full border border-line px-4 text-sm font-bold">
@@ -858,10 +871,7 @@ export function WhatMoved({ changes }: { changes: BoardChanges }) {
           >
             {changes.text}
           </pre>
-          <p className="text-xs text-muted">
-            Compared with the lines up now. Re-posting also resets any price the betting has moved. Bets already placed
-            keep their price.
-          </p>
+          <p className="text-xs text-muted">Compared with the lines up now. Re-posting also resets prices the betting moved.</p>
         </>
       )}
     </div>

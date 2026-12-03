@@ -497,7 +497,7 @@ begin
     price := (entry ->> 'price')::numeric;
     line := (entry ->> 'line')::numeric;
     if m is null or pick is null or price is null or price <> trunc(price) or abs(price) not between 100 and 10000
-       or price > 2500 + 2500 * (m = any (array['champion', 'final', 'matchup', 'playoffs', 'top_seed', 'bye',
+       or price > 2500 + 7500 * (m = any (array['champion', 'final', 'matchup', 'playoffs', 'top_seed', 'bye',
                                                 'points_leader', 'consolation', 'mile']))::int
        or entry ->> 'key' is distinct from concat(m, ':', coalesce(gid, ''), ':', pick)
        or (entry ->> 'key') = any (seen) then
@@ -655,7 +655,7 @@ language sql stable set search_path = public, extensions as $$
     select nip.*,
       case when abs(rest) < 0.005 then price
            when q >= 0.5 then -greatest(100, round(100 * q / (1 - q) / 5) * 5)
-           else least(5000, greatest(100, round(100 * (1 - q) / q / 5) * 5)) end as newprice
+           else least(10000, greatest(100, round(100 * (1 - q) / q / 5) * 5)) end as newprice
     from nip
   )
   select coalesce(jsonb_agg(
@@ -889,7 +889,7 @@ begin
       select w.*,
         case when q is null then price
              when q >= 0.5 then -greatest(100, round(100 * q / (1 - q) / 5) * 5)
-             else least(5000, greatest(100, round(100 * (1 - q) / q / 5) * 5)) end as newprice,
+             else least(10000, greatest(100, round(100 * (1 - q) / q / 5) * 5)) end as newprice,
         case
           when held then 'The commissioner has this one down.'
           when floor((cap - liab) / greatest(dec - 1, 0.01)) < 1 then 'This line is full. It comes back if bets come off.'

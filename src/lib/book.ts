@@ -19,7 +19,7 @@ import {
   propImplied,
   scorerImplied,
 } from './odds';
-import { REGULAR_SEASON_WEEKS } from './rules';
+import { REGULAR_SEASON_WEEKS, STARTERS } from './rules';
 import { DEFAULT_SEED, normalCdf, Rng, type GameModel, type SimulationResult } from './simulator';
 import type { Game } from './types';
 
@@ -778,7 +778,10 @@ export function buildBoard(
   const games = allGames.filter((g) => g.week === week);
   const past = scoringHistory(allGames);
   const upcoming = games.filter((g) => g.status === 'upcoming');
-  for (const g of upcoming) {
+  // A game already under way stays on the board at a price that counts the points banked so far.
+  // It needs starters still to play on at least one side; weekly props wait for a week where nothing has started.
+  const inPlay = games.filter((g) => g.status === 'live' && ((g.doneA ?? 0) < STARTERS || (g.doneB ?? 0) < STARTERS));
+  for (const g of [...upcoming, ...inPlay]) {
     const odds = gameLines(models[g.id]);
     const sides = [
       { id: g.teamAId, win: odds.moneyline.a, spread: odds.spread.a },

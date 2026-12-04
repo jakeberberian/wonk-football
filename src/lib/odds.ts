@@ -22,10 +22,10 @@ export interface Curve {
 export const CURVES = {
   /** Moneylines: the same -120 as other game lines when even. */
   game: { even: 1 / 12, tail: 0.6 },
-  /** Yes-or-no, over/under and weekly scorer props. An even one is -170 each way. */
-  prop: { even: 0.2, tail: 0.8 },
+  /** Yes-or-no, over/under and weekly scorer props. An even one is -125 each way. */
+  prop: { even: 0.1, tail: 0.4 },
   /** Season-long picks, including the champion. */
-  future: { even: 0.25, tail: 0.85 },
+  future: { even: 0.12, tail: 0.45 },
 } as const satisfies Record<string, Curve>;
 
 /** The longest price offered on anything. It also limits how much one hit can win. */

@@ -128,7 +128,7 @@ export const MARKET_TITLES: Record<Market, string> = {
 
 /** How far each alternate line sits from the main one, and the winning-margin cut points. Also in book.sql. */
 export const ALT_SPREAD_STEPS = [-9, -6, -3, 3, 6, 9] as const;
-export const ALT_TOTAL_STEPS = [-15, -10, -5, 5, 10, 15] as const;
+export const ALT_TOTAL_STEPS = [-18, -12, -6, 6, 12, 18] as const;
 /** Team totals: the main number, then a few above and below it. */
 export const TEAM_TOTAL_STEPS = [-8, -4, 4, 8] as const;
 export const MARGIN_BREAKS = [10, 25] as const;
@@ -229,7 +229,10 @@ export interface BookSettings {
   commissioner: string;
   bankroll: number;
   maxStake: number;
+  /** Weekly props and a game's extra bets. */
   maxPropStake: number;
+  /** Season-long bets, the champion included. Defaults to $100. */
+  maxFutureStake?: number;
   /** Total allowed on parlays each week. */
   maxParlayStake: number;
   risk?: {
@@ -966,8 +969,13 @@ const isGameLine = (market: Market | 'parlay'): boolean =>
 export const isCore = (market: Market): boolean =>
   market === 'moneyline' || market === 'spread' || market === 'total' || market === 'champion';
 
-export const stakeCap = (market: Market, settings: BookSettings): number =>
-  isCore(market) ? settings.maxStake : settings.maxPropStake;
+export const stakeCap = (market: Market, settings: BookSettings): number => {
+  if (isGameLine(market)) return settings.maxStake;
+  if ((WEEK_MARKETS as readonly string[]).includes(market) || (GAME_EXTRA_MARKETS as readonly string[]).includes(market)) {
+    return settings.maxPropStake;
+  }
+  return settings.maxFutureStake ?? 100;
+};
 
 /** The most a boosted bet can be on this line. */
 export const boostCap = (line: BoardLine, settings: BookSettings): number =>

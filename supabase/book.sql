@@ -87,7 +87,7 @@ revoke all on public.book_weeks, public.book_accounts, public.book_sessions, pub
   from anon, authenticated;
 
 insert into public.league_info (key, value) values
-  ('book', '{"commissioner": "t01", "bankroll": 1000, "maxStake": 250, "maxPropStake": 100, "maxParlayStake": 100}')
+  ('book', '{"commissioner": "t01", "bankroll": 1000, "maxStake": 250, "maxPropStake": 250, "maxFutureStake": 100, "maxParlayStake": 100}')
 on conflict (key) do nothing;
 
 create or replace function public.book_stamp() returns text
@@ -913,7 +913,8 @@ begin
         coalesce((rk ->> 'velocityStake')::numeric, 300) as vel,
         make_interval(mins => coalesce((rk ->> 'velocityMinutes')::int, 10)) as win,
         coalesce((settings ->> 'maxStake')::numeric, 250) as stake_core,
-        coalesce((settings ->> 'maxPropStake')::numeric, 100) as stake_prop
+        coalesce((settings ->> 'maxPropStake')::numeric, 250) as stake_prop,
+        coalesce((settings ->> 'maxFutureStake')::numeric, 100) as stake_fut
     ),
     ob as (
       select b.market as m, b.pick as pk, b.stake, book_return(b.stake, b.price) as ret, b.placed_at,
@@ -959,7 +960,9 @@ begin
     y as (
       select x.*,
         case when core then cap_core else cap_prop end as cap,
-        case when core then stake_core else stake_prop end as stake_cap
+        case when m in ('moneyline', 'spread', 'total') then stake_core
+             when m in ('top_scorer', 'low_scorer', 'best_score', 'nailbiter', 'two_hundred', 'loses_150', 'week_high', 'team_total', 'alt_spread', 'alt_total', 'margin', 'week_points', 'lowest_score', 'closest_game', 'upsets', 'h2h', 'best_loser') then stake_prop
+             else stake_fut end as stake_cap
       from x
     ),
     z as (
@@ -1663,7 +1666,9 @@ begin
     end if;
 
     stake := (payload ->> 'stake')::numeric;
-    cap := (settings ->> case when m in ('moneyline', 'spread', 'total', 'champion') then 'maxStake' else 'maxPropStake' end)::int;
+    cap := case when m in ('moneyline', 'spread', 'total') then (settings ->> 'maxStake')::int
+                when m in ('top_scorer', 'low_scorer', 'best_score', 'nailbiter', 'two_hundred', 'loses_150', 'week_high', 'team_total', 'alt_spread', 'alt_total', 'margin', 'week_points', 'lowest_score', 'closest_game', 'upsets', 'h2h', 'best_loser') then (settings ->> 'maxPropStake')::int
+                else coalesce((settings ->> 'maxFutureStake')::int, 100) end;
     -- The boost token: one bet a week, up to its own small limit, at the boosted price.
     perbet := cap;
     boosting := coalesce((payload ->> 'boost')::boolean, false);

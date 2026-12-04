@@ -654,12 +654,12 @@ export function FuturesBoard({
   lines,
   teams,
   counter,
-  caps,
+  cap,
 }: {
   lines: readonly BoardLine[];
   teams: TeamLookup;
   counter: Counter;
-  caps: { core: number; prop: number };
+  cap: number;
 }) {
   const [chosen, setChosen] = useState<Future>('champion');
   const hasSpecials = lines.some((l) => (SPECIAL_MARKETS as readonly string[]).includes(l.market));
@@ -686,7 +686,7 @@ export function FuturesBoard({
       </div>
       {market === 'specials' ? (
         <Section>
-          <Heading title={CHIPS.specials.title} hint={`$${caps.prop} max on each question. ${RULES.specials} ${FUTURES_RULES}`} />
+          <Heading title={CHIPS.specials.title} hint={`$${cap} max on each question. ${RULES.specials} ${FUTURES_RULES}`} />
           <Questions lines={lines} markets={SPECIAL_MARKETS} counter={counter} />
         </Section>
       ) : market === 'season_wins' || market === 'season_rank' ? (
@@ -694,7 +694,7 @@ export function FuturesBoard({
           key={market}
           market={market}
           title={CHIPS[market].title}
-          hint={`$${caps.prop} max on each team. ${RULES[market]}`}
+          hint={`$${cap} max on each team. ${RULES[market]}`}
           lines={lines.filter((l) => l.market === market)}
           teams={teams}
           counter={counter}
@@ -703,7 +703,7 @@ export function FuturesBoard({
         <ExactFinish
           key={market}
           title={CHIPS[market].title}
-          hint={`$${caps.prop} max on each team. ${RULES[market]}`}
+          hint={`$${cap} max on each team. ${RULES[market]}`}
           lines={lines.filter((l) => l.market === market)}
           teams={teams}
           counter={counter}
@@ -712,7 +712,7 @@ export function FuturesBoard({
         <TeamList
           key={market}
           title={CHIPS[market].title}
-          hint={`$${market === 'champion' ? caps.core : caps.prop} max on each. ${RULES[market]} ${FUTURES_RULES}`}
+          hint={`$${cap} max on each. ${RULES[market]} ${FUTURES_RULES}`}
           lines={lines.filter((l) => l.market === market)}
           teams={teams}
           counter={counter}

@@ -18,7 +18,7 @@ import { Heading, Section, Segmented, type TeamLookup } from './ui';
 type View = 'games' | 'props' | 'futures' | 'mine' | 'leaders' | 'manager';
 
 /** Used only for the read-only preview when betting isn't set up. */
-const PREVIEW_SETTINGS = { commissioner: '', bankroll: 1000, maxStake: 250, maxPropStake: 100, maxParlayStake: 100 };
+const PREVIEW_SETTINGS = { commissioner: '', bankroll: 1000, maxStake: 250, maxPropStake: 250, maxFutureStake: 100, maxParlayStake: 100 };
 
 export function Sportsbook({
   games,
@@ -213,7 +213,7 @@ export function Sportsbook({
         lines={lines}
         teams={teams}
         counter={counter}
-        caps={{ core: settings.maxStake, prop: settings.maxPropStake }}
+        cap={settings.maxFutureStake ?? 100}
       />
     );
   };
@@ -375,7 +375,7 @@ export function Sportsbook({
             Everyone starts with ${settings.bankroll.toLocaleString('en-US')} Wonk Bucks. No real money.
           </li>
           <li>
-            Limits: ${settings.maxStake} on a game or champion pick, ${settings.maxPropStake} on anything else.
+            Limits: ${settings.maxStake} on a game line, ${settings.maxPropStake} on a weekly prop, ${settings.maxFutureStake ?? 100} on a season-long pick.
           </li>
           <li>
             Parlays: {PARLAY.minLegs} to {PARLAY.maxLegs} game lines from different matchups. More legs, bigger house edge. ${settings.maxParlayStake} a

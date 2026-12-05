@@ -537,7 +537,7 @@ begin
   if cutoff is null or now() >= cutoff then
     return jsonb_build_object('error', 'Betting for this week has already closed.');
   end if;
-  if exists (select 1 from games where week = p_week and status <> 'upcoming') then
+  if exists (select 1 from games where week = p_week and status = 'final') then
     return jsonb_build_object('error', 'This week has already started.');
   end if;
   if p_finals is distinct from (select count(*)::int from games where status = 'final')

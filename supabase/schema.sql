@@ -16,9 +16,10 @@ create table public.games (
   status text not null default 'upcoming' check (status in ('upcoming', 'live', 'final')),
   score_a numeric(6, 2) not null default 0,
   score_b numeric(6, 2) not null default 0,
-  -- While live: how many of each side's 10 starters have finished playing.
-  done_a int check (done_a between 0 and 10),
-  done_b int check (done_b between 0 and 10),
+  -- While live: how much of each side's lineup has finished playing, in starters' worth (0 to 10).
+  -- A fraction counts the players who have played by their projected points, not one apiece.
+  done_a numeric(4, 2) check (done_a between 0 and 10),
+  done_b numeric(4, 2) check (done_b between 0 and 10),
   -- Playoff weeks only, e.g. 'playoff-q1' or 'consolation-fifth'.
   slot text unique,
   check (team_a <> team_b)

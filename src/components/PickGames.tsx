@@ -64,7 +64,7 @@ function TeamButton({
       </span>
       {game.status === 'live' && (
         <span className="text-xs font-semibold text-muted">
-          Now {formatPoints(score)} · {done ?? 0}/{STARTERS} played
+          Now {formatPoints(score)} · {Number((done ?? 0).toFixed(1))}/{STARTERS} played
         </span>
       )}
     </button>

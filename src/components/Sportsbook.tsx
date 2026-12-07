@@ -2,7 +2,7 @@
 
 import { useMemo, useState } from 'react';
 import type { useBook } from '../hooks/useBook';
-import { blockedReason, boardChanges, buildBoard, type BoardLine } from '../lib/book';
+import { blockedReason, boardChanges, buildBoard, postPayload, type BoardLine } from '../lib/book';
 import { PARLAY } from '../lib/odds';
 import type { GameModel, SimulationResult, TeamRecord } from '../lib/simulator';
 import type { Game, TeamInfo } from '../lib/types';
@@ -157,7 +157,7 @@ export function Sportsbook({
       week: localWeek,
       finals: finals.length,
       points: Math.round(points * 100) / 100,
-      lines: localBoard,
+      ...postPayload(localWeek, games, models, localBoard),
     });
   };
 

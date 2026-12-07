@@ -152,6 +152,8 @@ export interface BoardLine {
   line: number | null;
   /** American odds, house edge included. */
   price: number;
+  /** The model's own chance this pick wins at its number. Kept apart from the price and never posted to bettors. */
+  fair?: number;
   /** The posted price and number, present only once the betting has moved them. */
   open?: number;
   openLine?: number;
@@ -482,13 +484,16 @@ function makeLine(
   implied: number,
   line: number | null = null,
   cap?: number,
+  fair?: number,
 ): BoardLine {
   const longest =
     cap ??
     ((FUTURE_MARKETS as readonly string[]).includes(market) || (SEASON_MARKETS as readonly string[]).includes(market)
       ? LONGEST_FUTURE_PRICE
       : LONGEST_PRICE);
-  return { key: lineKey(market, gameId, pick), market, gameId, pick, line, price: americanOdds(implied, longest) };
+  const out: BoardLine = { key: lineKey(market, gameId, pick), market, gameId, pick, line, price: americanOdds(implied, longest) };
+  if (fair !== undefined && Number.isFinite(fair)) out.fair = Math.round(fair * 1e6) / 1e6;
+  return out;
 }
 
 export interface WeekOutlook {
@@ -680,11 +685,11 @@ function twoWay(market: Market, picks: [string, string], p: number, line: number
   const chances = [p, 1 - p];
   const both = chances.map(propImplied);
   if (Math.max(...both) <= MAX_PROP_IMPLIED) {
-    return picks.map((pick, i) => makeLine(market, null, pick, both[i], line));
+    return picks.map((pick, i) => makeLine(market, null, pick, both[i], line, undefined, chances[i]));
   }
   const rare = p < 0.5 ? 0 : 1;
   const implied = futureImplied(chances[rare]);
-  return implied <= MAX_PROP_IMPLIED ? [makeLine(market, null, picks[rare], implied, line)] : [];
+  return implied <= MAX_PROP_IMPLIED ? [makeLine(market, null, picks[rare], implied, line, undefined, chances[rare])] : [];
 }
 
 /** The other numbers on a weekly over/under. Each number is its own pick, `over|line` and `under|line`. */
@@ -695,7 +700,7 @@ function ladder(market: Market, rungs: ReadonlyArray<{ line: number; over: numbe
 /** A long shot only the "yes" side of which is safe to sell. */
 function yesOnly(market: Market, p: number, line: number | null = null): BoardLine[] {
   const implied = futureImplied(p);
-  return p > 0 && implied <= MAX_PROP_IMPLIED ? [makeLine(market, null, 'yes', implied, line)] : [];
+  return p > 0 && implied <= MAX_PROP_IMPLIED ? [makeLine(market, null, 'yes', implied, line, undefined, p)] : [];
 }
 
 /** One side of an extra bet on a game, priced like a game line. Left off if too short or too long a price. */
@@ -709,7 +714,7 @@ function extraLine(
   if (!(p > 0 && p < 1)) return [];
   const implied = gameImplied(p);
   if (implied > MAX_PROP_IMPLIED || pricesLongerThan(implied, LONGEST_PRICE)) return [];
-  return [makeLine(market, gameId, pick, implied, line)];
+  return [makeLine(market, gameId, pick, implied, line, undefined, p)];
 }
 
 /** Team totals, alternate spreads and totals, and winning margins for one game. */
@@ -795,13 +800,14 @@ export function buildBoard(
     // A game only loses its winner market once it is decided and drops off the board.
     const tooShort = (s: { win: number }) => gameImplied(s.win) > MAX_IMPLIED;
     const lopsided = sides.some(tooShort);
-    for (const s of sides) {
-      lines.push(makeLine('spread', g.id, s.id, gameImplied(0.5), s.spread));
-      if (tooShort(s)) continue;
-      lines.push(makeLine('moneyline', g.id, s.id, gameImplied(s.win), null, lopsided ? LONGEST_LOPSIDED_UNDERDOG : undefined));
-    }
-    lines.push(makeLine('total', g.id, 'over', gameImplied(0.5), odds.total.line));
-    lines.push(makeLine('total', g.id, 'under', gameImplied(0.5), odds.total.line));
+    const cover = [odds.spread.coverA, 1 - odds.spread.coverA];
+    sides.forEach((s, i) => {
+      lines.push(makeLine('spread', g.id, s.id, gameImplied(0.5), s.spread, undefined, cover[i]));
+      if (tooShort(s)) return;
+      lines.push(makeLine('moneyline', g.id, s.id, gameImplied(s.win), null, lopsided ? LONGEST_LOPSIDED_UNDERDOG : undefined, s.win));
+    });
+    lines.push(makeLine('total', g.id, 'over', gameImplied(0.5), odds.total.line, undefined, odds.total.over));
+    lines.push(makeLine('total', g.id, 'under', gameImplied(0.5), odds.total.line, undefined, 1 - odds.total.over));
     lines.push(...gameExtras(g, models[g.id]));
   }
 
@@ -812,7 +818,7 @@ export function buildBoard(
     for (const market of ['top_scorer', 'low_scorer'] as const) {
       const chances = market === 'top_scorer' ? outlook.top : outlook.low;
       for (const id of teams) {
-        lines.push(makeLine(market, null, id, scorerImplied(market, chances[id], teams.length)));
+        lines.push(makeLine(market, null, id, scorerImplied(market, chances[id], teams.length), null, undefined, chances[id]));
       }
     }
     lines.push(...twoWay('best_score', ['over', 'under'], outlook.bestOver, outlook.bestLine));
@@ -831,7 +837,7 @@ export function buildBoard(
     const perScore = (past.bigScores + 0.5) / (past.count + 1);
     // The highest score among the teams that lose, trusting the model half as much as an even split.
     for (const id of teams) {
-      lines.push(makeLine('best_loser', null, id, scorerImplied('best_loser', outlook.loser[id], teams.length)));
+      lines.push(makeLine('best_loser', null, id, scorerImplied('best_loser', outlook.loser[id], teams.length), null, undefined, outlook.loser[id]));
     }
     lines.push(...headToHead(upcoming, models));
     lines.push(...yesOnly('two_hundred', Math.max(outlook.bigScore, 1 - (1 - perScore) ** teams.length)));
@@ -877,7 +883,7 @@ export function buildBoard(
       const implied = futureImplied(p);
       if (implied > (market === 'champion' ? MAX_IMPLIED : MAX_PROP_IMPLIED)) continue;
       // A long shot is quoted at the longest futures price, never left off.
-      lines.push(makeLine(market, null, id, implied));
+      lines.push(makeLine(market, null, id, implied, null, undefined, p));
     }
   }
   if (regularLeft) lines.push(...seasonLines(sim));
@@ -885,14 +891,14 @@ export function buildBoard(
   if (!titleGameSet) {
     for (const [id, p] of Object.entries(season.biggestMover)) {
       const implied = futureImplied(Math.min(p, 0.999));
-      if (p > 0 && implied <= MAX_PROP_IMPLIED) lines.push(makeLine('biggest_mover', null, id, implied));
+      if (p > 0 && implied <= MAX_PROP_IMPLIED) lines.push(makeLine('biggest_mover', null, id, implied, null, undefined, p));
     }
   }
   if (!titleGameSet) {
     for (const final of season.finals.slice(0, MATCHUPS_OFFERED)) {
       const implied = futureImplied(final.p);
       if (final.p >= 0.005 && implied <= MAX_PROP_IMPLIED) {
-        lines.push(makeLine('matchup', null, final.teamIds.join('|'), implied));
+        lines.push(makeLine('matchup', null, final.teamIds.join('|'), implied, null, undefined, final.p));
       }
     }
   }
@@ -966,12 +972,12 @@ function seasonLines(sim: SimulationResult): BoardLine[] {
       .slice(0, 3);
     for (const { place, p } of likely) {
       const implied = futureImplied(p);
-      if (implied <= MAX_PROP_IMPLIED) out.push(makeLine('season_finish', null, `${id}|${place}`, implied));
+      if (implied <= MAX_PROP_IMPLIED) out.push(makeLine('season_finish', null, `${id}|${place}`, implied, null, undefined, p));
     }
   }
   for (const [id, p] of Object.entries(sim.season.recordLeader)) {
     const implied = futureImplied(Math.min(p, 0.999));
-    if (p > 0 && implied <= MAX_PROP_IMPLIED) out.push(makeLine('record_leader', null, id, implied));
+    if (p > 0 && implied <= MAX_PROP_IMPLIED) out.push(makeLine('record_leader', null, id, implied, null, undefined, p));
   }
   return out;
 }
@@ -1219,6 +1225,74 @@ export interface BoardChanges {
 const NUMBER_MARKETS: readonly Market[] = ['spread', 'total', 'best_score'];
 /** Weekly over/unders that also post other numbers. */
 export const WEEK_LADDERS = ['best_score', 'week_points', 'lowest_score'] as const;
+
+/** What the model thought of one game when its lines were posted. Kept for the book, never shown to bettors. */
+export interface GameModelRow {
+  gameId: string;
+  /** Expected final score of each side, and the part of it already banked. */
+  expA: number;
+  expB: number;
+  bankedA: number;
+  bankedB: number;
+  /** Points still to come: the expected amount and its spread. */
+  remA: number;
+  remB: number;
+  sdA: number;
+  sdB: number;
+  doneA: number | null;
+  doneB: number | null;
+  margin: number;
+  total: number;
+  /** Spread of the margin and of the total. */
+  sd: number;
+}
+
+const round2 = (x: number): number => Math.round(x * 100) / 100;
+
+/** The model side of a week's board: one row for every game still being priced. */
+export function boardGames(week: number, allGames: readonly Game[], models: Record<string, GameModel>): GameModelRow[] {
+  return allGames
+    .filter((g) => g.week === week && g.status !== 'final' && models[g.id])
+    .map((g) => {
+      const { a, b } = models[g.id];
+      return {
+        gameId: g.id,
+        expA: round2(a.expectedFinal),
+        expB: round2(b.expectedFinal),
+        bankedA: round2(a.score),
+        bankedB: round2(b.score),
+        remA: round2(a.muRem),
+        remB: round2(b.muRem),
+        sdA: round2(a.sigmaRem),
+        sdB: round2(b.sigmaRem),
+        doneA: g.doneA ?? null,
+        doneB: g.doneB ?? null,
+        margin: round2(a.expectedFinal - b.expectedFinal),
+        total: round2(a.expectedFinal + b.expectedFinal),
+        sd: round2(Math.hypot(a.sigmaRem, b.sigmaRem)),
+      };
+    });
+}
+
+/**
+ * What goes to the database when lines are posted: the lines bettors see, and
+ * apart from them the model's own numbers. The posted price carries the house
+ * edge. The model chance and the projections do not, and they stay hidden.
+ */
+export function postPayload(
+  week: number,
+  allGames: readonly Game[],
+  models: Record<string, GameModel>,
+  board: readonly BoardLine[],
+): { lines: BoardLine[]; model: { lines: Array<{ key: string; fair: number }>; games: GameModelRow[] } } {
+  const lines = board.map((l) => {
+    const { fair: _fair, ...rest } = l;
+    void _fair;
+    return rest as BoardLine;
+  });
+  const fair = board.flatMap((l) => (l.fair === undefined ? [] : [{ key: l.key, fair: l.fair }]));
+  return { lines, model: { lines: fair, games: boardGames(week, allGames, models) } };
+}
 
 /**
  * Compares the lines bettors see now with the lines this page would post.

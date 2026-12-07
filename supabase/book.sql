@@ -667,19 +667,23 @@ $$;
 -- A two-sided market (a game line, or a yes/no or over/under pair) moves both
 -- sides by how lopsided the handle is. Every other line gets shorter as money
 -- comes in on it. The limits live in the book settings under "move".
--- Prices as they stand now. Money on one side moves that side's number first, in
--- half points, then its price. Computed on every read, so it is current to the
+-- Prices as they stand now. Betting moves the lines only until the first game of the week
+-- starts. From then on the model leads, so a game under way keeps its posted number and price.
+-- Money on one side moves that side's number first, in half points, then its price. Computed on every read, so it is current to the
 -- last bet. A bet keeps the number and price it was placed at. Tunable under
 -- league_info 'book' -> 'move'; a cap of 0 turns that part off.
 create or replace function public.book_live_lines(p_lines jsonb, p_week int) returns jsonb
 language sql stable set search_path = public, extensions as $$
   with cfg as (
     select
-      coalesce((select (value -> 'move' ->> 'capTwoWay')::numeric from league_info where key = 'book'), 0.06) as cap2,
+      case when exists (select 1 from games where week = p_week and status <> 'upcoming') then 0
+           else coalesce((select (value -> 'move' ->> 'capTwoWay')::numeric from league_info where key = 'book'), 0.06) end as cap2,
       coalesce((select (value -> 'move' ->> 'fullTwoWay')::numeric from league_info where key = 'book'), 500) as full2,
-      coalesce((select (value -> 'move' ->> 'capOneWay')::numeric from league_info where key = 'book'), 0.05) as cap1,
+      case when exists (select 1 from games where week = p_week and status <> 'upcoming') then 0
+           else coalesce((select (value -> 'move' ->> 'capOneWay')::numeric from league_info where key = 'book'), 0.05) end as cap1,
       coalesce((select (value -> 'move' ->> 'fullOneWay')::numeric from league_info where key = 'book'), 250) as full1,
-      coalesce((select (value -> 'move' ->> 'capPoints')::numeric from league_info where key = 'book'), 3) as cappts,
+      case when exists (select 1 from games where week = p_week and status <> 'upcoming') then 0
+           else coalesce((select (value -> 'move' ->> 'capPoints')::numeric from league_info where key = 'book'), 3) end as cappts,
       coalesce((select (value -> 'move' ->> 'pointValue')::numeric from league_info where key = 'book'), 0.012) as pv
   ),
   l as (
@@ -1402,8 +1406,8 @@ begin
     if me <> commissioner then
       return jsonb_build_object('error', 'Only the commissioner can post lines.');
     end if;
-    return book_post((payload ->> 'week')::int, (payload ->> 'finals')::int,
-                     (payload ->> 'points')::numeric, payload -> 'lines');
+    return book_post_with_model((payload ->> 'week')::int, (payload ->> 'finals')::int,
+                                (payload ->> 'points')::numeric, payload -> 'lines', payload -> 'model');
   end if;
 
   if action = 'reset' then
@@ -1735,6 +1739,93 @@ begin
 end;
 $$;
 
+-- The true price: what the model thought when a board was posted, apart from the
+-- price on the board, which carries the house edge. Bettors never read these tables.
+create table if not exists public.book_board_model (
+  board_id bigint not null references public.book_boards (id),
+  key text not null,
+  market text not null,
+  game_id text,
+  pick text not null,
+  line numeric(6, 2),
+  price int not null,
+  fair numeric(9, 6) not null check (fair > 0 and fair < 1),
+  primary key (board_id, key)
+);
+create table if not exists public.book_board_games (
+  board_id bigint not null references public.book_boards (id),
+  game_id text not null,
+  exp_a numeric(7, 2), exp_b numeric(7, 2),
+  banked_a numeric(7, 2), banked_b numeric(7, 2),
+  rem_a numeric(7, 2), rem_b numeric(7, 2),
+  sd_a numeric(7, 2), sd_b numeric(7, 2),
+  done_a numeric(4, 2), done_b numeric(4, 2),
+  margin numeric(7, 2), total numeric(7, 2), sd numeric(7, 2),
+  primary key (board_id, game_id)
+);
+alter table public.book_board_model enable row level security;
+alter table public.book_board_games enable row level security;
+revoke all on public.book_board_model, public.book_board_games from anon, authenticated;
+
+-- The model note is saved with the board it belongs to. A bad note never blocks a post.
+create or replace function public.book_store_model(p_board bigint, p_model jsonb) returns void
+language plpgsql set search_path = public, extensions as $$
+begin
+  if p_model is null or jsonb_typeof(p_model) <> 'object' then return; end if;
+  if jsonb_typeof(p_model -> 'lines') = 'array' and jsonb_array_length(p_model -> 'lines') <= 900 then
+    insert into book_board_model (board_id, key, market, game_id, pick, line, price, fair)
+    select p_board, e ->> 'key', e ->> 'market', e ->> 'gameId', e ->> 'pick',
+           (e ->> 'line')::numeric, (e ->> 'price')::numeric::int, f.fair
+    from book_boards b
+    cross join lateral jsonb_array_elements(b.lines) e
+    join (select m ->> 'key' as key, (m ->> 'fair')::numeric as fair
+          from jsonb_array_elements(p_model -> 'lines') m) f on f.key = e ->> 'key'
+    where b.id = p_board and f.fair > 0 and f.fair < 1
+    on conflict do nothing;
+  end if;
+  if jsonb_typeof(p_model -> 'games') = 'array' and jsonb_array_length(p_model -> 'games') <= 30 then
+    insert into book_board_games (board_id, game_id, exp_a, exp_b, banked_a, banked_b, rem_a, rem_b, sd_a, sd_b,
+                                  done_a, done_b, margin, total, sd)
+    select p_board, g ->> 'gameId', (g ->> 'expA')::numeric, (g ->> 'expB')::numeric,
+           (g ->> 'bankedA')::numeric, (g ->> 'bankedB')::numeric, (g ->> 'remA')::numeric, (g ->> 'remB')::numeric,
+           (g ->> 'sdA')::numeric, (g ->> 'sdB')::numeric, (g ->> 'doneA')::numeric, (g ->> 'doneB')::numeric,
+           (g ->> 'margin')::numeric, (g ->> 'total')::numeric, (g ->> 'sd')::numeric
+    from jsonb_array_elements(p_model -> 'games') g
+    where g ->> 'gameId' is not null
+    on conflict do nothing;
+  end if;
+end;
+$$;
+
+create or replace function public.book_post_with_model(p_week int, p_finals int, p_points numeric, p_lines jsonb, p_model jsonb)
+returns jsonb
+language plpgsql set search_path = public, extensions as $$
+declare
+  r jsonb;
+begin
+  r := book_post(p_week, p_finals, p_points, p_lines);
+  if (r ->> 'boardId') is not null then
+    begin
+      perform book_store_model((r ->> 'boardId')::bigint, p_model);
+    exception when others then
+      null;
+    end;
+  end if;
+  return r;
+end;
+$$;
+
+-- True against tradeable, line by line. `fair_price` is the model's price with no edge.
+-- `bettor_ev` is what a $1 bet on the posted price is worth to the bettor, so the book's
+-- edge is its negative.
+create or replace view public.book_board_edge with (security_invoker = true) as
+select m.board_id, m.key, m.market, m.game_id, m.pick, m.line, m.price, m.fair,
+  case when m.fair >= 0.5 then round(-100 * m.fair / (1 - m.fair)) else round(100 * (1 - m.fair) / m.fair) end::int as fair_price,
+  round(case when m.price < 0 then -m.price::numeric / (100 - m.price) else 100::numeric / (m.price + 100) end, 4) as tradeable_implied,
+  round(m.fair * public.book_decimal(m.price) - 1, 4) as bettor_ev
+from public.book_board_model m;
+revoke all on public.book_board_edge from anon, authenticated;
+
 revoke execute on function
   public.book_stamp(), public.book_next_week(), public.book_standings(), public.book_result(public.book_bets),
   public.book_return(int, int), public.book_ledger(), public.book_bet_json(public.book_bets, text, numeric),
@@ -1744,11 +1835,14 @@ revoke execute on function
   public.book_cashout_offer(public.book_bets, jsonb, jsonb, int), public.book_priced_lines(jsonb, int),
   public.book_risk_lines(jsonb, int), public.book_boost_price(int, numeric),
   public.book_risk_group(text, text, text, numeric),
-  public.book_log_odds(bigint, text), public.book_log_board(), public.book_log_bet()
+  public.book_log_odds(bigint, text), public.book_log_board(), public.book_log_bet(),
+  public.book_store_model(bigint, jsonb), public.book_post_with_model(int, int, numeric, jsonb, jsonb)
 from public, anon, authenticated;
 
 grant execute on function public.book_api(text, jsonb) to service_role;
 grant select, insert on public.book_odds_log to service_role;
+grant select, insert on public.book_board_model, public.book_board_games to service_role;
+grant select on public.book_board_edge to service_role;
 grant usage on all sequences in schema public to service_role;
 grant execute on function
   public.book_stamp(), public.book_next_week(), public.book_standings(), public.book_result(public.book_bets),
@@ -1759,5 +1853,6 @@ grant execute on function
   public.book_cashout_offer(public.book_bets, jsonb, jsonb, int), public.book_priced_lines(jsonb, int),
   public.book_risk_lines(jsonb, int), public.book_boost_price(int, numeric),
   public.book_risk_group(text, text, text, numeric),
-  public.book_log_odds(bigint, text), public.book_log_board(), public.book_log_bet()
+  public.book_log_odds(bigint, text), public.book_log_board(), public.book_log_bet(),
+  public.book_store_model(bigint, jsonb), public.book_post_with_model(int, int, numeric, jsonb, jsonb)
 to service_role;

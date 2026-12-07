@@ -802,7 +802,8 @@ begin
   if b.boosted then
     return jsonb_build_object('reason', 'A boosted bet can''t be sold back.');
   end if;
-  if p_lines is null or b.closes_at <= now() then
+  -- p_lines is only given while a board is open, so a bet taken on an earlier board can still be sold back.
+  if p_lines is null then
     return jsonb_build_object('reason', 'Betting is closed, so there is no price to sell at.');
   end if;
   if now() < b.placed_at + make_interval(secs => wait * 60) then

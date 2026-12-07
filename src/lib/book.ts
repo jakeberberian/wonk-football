@@ -837,6 +837,9 @@ export function buildBoard(
     lines.push(...yesOnly('season_high', recordChance(past.count, SCORES_LEFT[week]), past.high));
   }
 
+  // Once every game in the week is under way, only the games stay up: no season-long or special lines.
+  if (games.length && upcoming.length === 0) return lines;
+
   const season = sim.season;
   lines.push(...twoWay('cut_on_points', ['yes', 'no'], season.cutOnPoints, null));
   lines.push(...twoWay('eight_wins_out', ['yes', 'no'], season.eightWinsMisses, null));

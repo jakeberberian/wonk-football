@@ -24,7 +24,7 @@ import { DEFAULT_SEED, normalCdf, Rng, type GameModel, type SimulationResult } f
 import type { Game } from './types';
 
 /** The longest price on the underdog of a lopsided game, whose favourite is pulled. Kept short so it stays fun and cheap to the book. */
-export const LONGEST_LOPSIDED_UNDERDOG = 1_000;
+export const LONGEST_LOPSIDED_UNDERDOG = 2_000;
 /** A game within this many points counts as a nail-biter. Also in book.sql. */
 export const NAILBITER_MARGIN = 5;
 /** Draws used for the one-week props. */

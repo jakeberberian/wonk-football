@@ -23,6 +23,8 @@ import { REGULAR_SEASON_WEEKS, STARTERS } from './rules';
 import { DEFAULT_SEED, normalCdf, Rng, type GameModel, type SimulationResult } from './simulator';
 import type { Game } from './types';
 
+/** The longest price on the underdog of a lopsided game, whose favourite is pulled. Kept short so it stays fun and cheap to the book. */
+export const LONGEST_LOPSIDED_UNDERDOG = 1_000;
 /** A game within this many points counts as a nail-biter. Also in book.sql. */
 export const NAILBITER_MARGIN = 5;
 /** Draws used for the one-week props. */
@@ -479,11 +481,13 @@ function makeLine(
   pick: string,
   implied: number,
   line: number | null = null,
+  cap?: number,
 ): BoardLine {
   const longest =
-    (FUTURE_MARKETS as readonly string[]).includes(market) || (SEASON_MARKETS as readonly string[]).includes(market)
+    cap ??
+    ((FUTURE_MARKETS as readonly string[]).includes(market) || (SEASON_MARKETS as readonly string[]).includes(market)
       ? LONGEST_FUTURE_PRICE
-      : LONGEST_PRICE;
+      : LONGEST_PRICE);
   return { key: lineKey(market, gameId, pick), market, gameId, pick, line, price: americanOdds(implied, longest) };
 }
 
@@ -787,11 +791,14 @@ export function buildBoard(
       { id: g.teamAId, win: odds.moneyline.a, spread: odds.spread.a },
       { id: g.teamBId, win: odds.moneyline.b, spread: odds.spread.b },
     ];
-    // A lopsided winner market is too risky to offer. Spread and total stay up.
-    const lopsided = sides.some((s) => gameImplied(s.win) > MAX_IMPLIED);
+    // A favourite too short to quote comes down, but the underdog stays up at a capped longshot price.
+    // A game only loses its winner market once it is decided and drops off the board.
+    const tooShort = (s: { win: number }) => gameImplied(s.win) > MAX_IMPLIED;
+    const lopsided = sides.some(tooShort);
     for (const s of sides) {
       lines.push(makeLine('spread', g.id, s.id, gameImplied(0.5), s.spread));
-      if (!lopsided) lines.push(makeLine('moneyline', g.id, s.id, gameImplied(s.win)));
+      if (tooShort(s)) continue;
+      lines.push(makeLine('moneyline', g.id, s.id, gameImplied(s.win), null, lopsided ? LONGEST_LOPSIDED_UNDERDOG : undefined));
     }
     lines.push(makeLine('total', g.id, 'over', gameImplied(0.5), odds.total.line));
     lines.push(makeLine('total', g.id, 'under', gameImplied(0.5), odds.total.line));

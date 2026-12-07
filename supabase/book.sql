@@ -772,6 +772,18 @@ $$;
 -- same value as the price movement. The margin comes off that, never under 20%, and
 -- the offer can never top what a win would pay less the margin. Season-long bets
 -- (futures and specials) only get one when the commissioner has listed that line.
+-- The standard normal curve's cumulative chance (Abramowitz and Stegun 7.1.26, error under 1.5e-7).
+create or replace function public.book_norm_cdf(x numeric) returns numeric
+language sql immutable as $$
+  with t as (select 1.0 / (1.0 + 0.3275911 * abs(x) / sqrt(2.0)) as t)
+  select case when x >= 0 then 0.5 * (1.0 + e) else 0.5 * (1.0 - e) end
+  from (
+    select 1.0 - (((((1.061405429 * t - 1.453152027) * t) + 1.421413741) * t - 0.284496736) * t + 0.254829592) * t
+                 * exp(-(x * x) / 2.0) as e
+    from t
+  ) q;
+$$;
+
 create or replace function public.book_cashout_offer(b public.book_bets, p_lines jsonb, p_settings jsonb, p_week int)
 returns jsonb
 language plpgsql stable set search_path = public, extensions as $$
@@ -796,6 +808,11 @@ declare
   value numeric;
   offer numeric;
   ceiling numeric;
+  bid bigint;
+  gm record;
+  fair_now numeric;
+  p_model numeric := 1;
+  model_ok boolean := true;
 begin
   if coalesce((cfg ->> 'enabled')::boolean, true) is not true then
     return jsonb_build_object('reason', 'Cash out is off right now.');
@@ -814,6 +831,8 @@ begin
     return jsonb_build_object('reason', format('Cash out opens %s minutes after a bet.', wait::text));
   end if;
 
+  -- The latest board's model note, when it has one: a bet is worth its payout times the model's chance.
+  select max(id) into bid from book_boards where week = p_week;
   positions := case when b.legs is not null then b.legs
     else jsonb_build_array(jsonb_build_object('market', b.market, 'gameId', b.game_id, 'pick', b.pick,
                                               'line', b.line, 'price', b.price)) end;
@@ -852,9 +871,36 @@ begin
                    else 100 / ((cur ->> 'price')::numeric + 100) end;
     ip_now := least(0.99, greatest(0.01, ip_now + pts * pv));
     ratio := ratio * ip_now / ip_then;
+
+    fair_now := null;
+    if bid is not null then
+      if mk in ('spread', 'total') then
+        select m.margin, m.total, m.sd, g.team_a into gm
+        from book_board_games m join games g on g.id = m.game_id
+        where m.board_id = bid and m.game_id = pos ->> 'gameId';
+        if found and gm.sd > 0 and (pos ->> 'line') is not null then
+          fair_now := case
+            when mk = 'spread' then
+              public.book_norm_cdf((case when pos ->> 'pick' = gm.team_a then gm.margin else -gm.margin end
+                                    + (pos ->> 'line')::numeric) / gm.sd)
+            when split_part(pos ->> 'pick', '|', 1) = 'over' then public.book_norm_cdf((gm.total - (pos ->> 'line')::numeric) / gm.sd)
+            else 1 - public.book_norm_cdf((gm.total - (pos ->> 'line')::numeric) / gm.sd) end;
+        end if;
+      else
+        select m.fair into fair_now from book_board_model m
+        where m.board_id = bid and m.key = k and m.line is not distinct from (pos ->> 'line')::numeric;
+      end if;
+    end if;
+    if fair_now is null then
+      model_ok := false;
+    else
+      p_model := p_model * least(0.999, greatest(0.001, fair_now));
+    end if;
   end loop;
 
-  value := round(b.stake * ratio, 2);
+  -- Worth what a win pays times the model's chance of it. A bet on a board with no model note falls back
+  -- to its stake times how much likelier it is now than when it was taken.
+  value := case when model_ok then round(book_return(b.stake, b.price) * p_model, 2) else round(b.stake * ratio, 2) end;
   ceiling := floor(book_return(b.stake, b.price) * (1 - margin) * 100) / 100;
   offer := least(floor(value * (1 - margin) * 100) / 100, ceiling);
   if offer < 1 then
@@ -1836,7 +1882,7 @@ revoke execute on function
   public.book_risk_lines(jsonb, int), public.book_boost_price(int, numeric),
   public.book_risk_group(text, text, text, numeric),
   public.book_log_odds(bigint, text), public.book_log_board(), public.book_log_bet(),
-  public.book_store_model(bigint, jsonb), public.book_post_with_model(int, int, numeric, jsonb, jsonb)
+  public.book_store_model(bigint, jsonb), public.book_norm_cdf(numeric), public.book_post_with_model(int, int, numeric, jsonb, jsonb)
 from public, anon, authenticated;
 
 grant execute on function public.book_api(text, jsonb) to service_role;
@@ -1854,5 +1900,5 @@ grant execute on function
   public.book_risk_lines(jsonb, int), public.book_boost_price(int, numeric),
   public.book_risk_group(text, text, text, numeric),
   public.book_log_odds(bigint, text), public.book_log_board(), public.book_log_bet(),
-  public.book_store_model(bigint, jsonb), public.book_post_with_model(int, int, numeric, jsonb, jsonb)
+  public.book_store_model(bigint, jsonb), public.book_norm_cdf(numeric), public.book_post_with_model(int, int, numeric, jsonb, jsonb)
 to service_role;

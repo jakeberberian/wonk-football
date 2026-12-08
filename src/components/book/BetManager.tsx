@@ -176,7 +176,7 @@ function Rules({ state, teams, games, act }: { state: BookState; teams: TeamLook
       <section data-stake-limits>
         <h3 className="text-sm font-bold">Bet limits</h3>
         <p className="text-sm text-muted">
-          ${s.maxStake} on a game line, ${s.maxPropStake} on a weekly prop, ${s.maxFutureStake ?? 100} on a season-long pick, ${s.maxParlayStake} on a parlay.
+          ${s.maxStake} on a game line, ${s.maxPropStake} on a weekly prop, ${s.maxFutureStake ?? 250} on a season-long pick, ${s.maxParlayStake} on a parlay.
         </p>
       </section>
       <BoostSetup state={state} act={act} />

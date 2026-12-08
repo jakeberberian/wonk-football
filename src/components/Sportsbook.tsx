@@ -18,7 +18,7 @@ import { Heading, Section, Segmented, type TeamLookup } from './ui';
 type View = 'games' | 'props' | 'futures' | 'mine' | 'leaders' | 'manager';
 
 /** Used only for the read-only preview when betting isn't set up. */
-const PREVIEW_SETTINGS = { commissioner: '', bankroll: 1000, maxStake: 250, maxPropStake: 250, maxFutureStake: 100, maxParlayStake: 100 };
+const PREVIEW_SETTINGS = { commissioner: '', bankroll: 1000, maxStake: 250, maxPropStake: 250, maxFutureStake: 250, maxParlayStake: 250 };
 
 export function Sportsbook({
   games,
@@ -233,7 +233,7 @@ export function Sportsbook({
         lines={lines}
         teams={teams}
         counter={counter}
-        cap={settings.maxFutureStake ?? 100}
+        cap={settings.maxFutureStake ?? 250}
       />
     );
   };
@@ -417,7 +417,7 @@ export function Sportsbook({
             Everyone starts with ${settings.bankroll.toLocaleString('en-US')} Wonk Bucks. No real money.
           </li>
           <li>
-            Limits: ${settings.maxStake} on a game line, ${settings.maxPropStake} on a weekly prop, ${settings.maxFutureStake ?? 100} on a season-long pick.
+            Limits: ${settings.maxStake} on a game line, ${settings.maxPropStake} on a weekly prop, ${settings.maxFutureStake ?? 250} on a season-long pick.
           </li>
           <li>
             Parlays: {PARLAY.minLegs} to {PARLAY.maxLegs} game lines from different matchups. More legs, bigger house edge. ${settings.maxParlayStake} a
@@ -430,7 +430,7 @@ export function Sportsbook({
               Boost: once a week, up to ${state.settings.boost.maxStake ?? 25} on a single bet. Not for parlays or cash out.
             </li>
           )}
-          <li>Cash out: before betting closes, sell a game or weekly bet back for its worth less {Math.round((state?.settings.cashout?.margin ?? 0.2) * 100)}%.</li>
+          <li>Cash out: before betting closes, sell a game or weekly bet back for its worth less {Math.round((state?.settings.cashout?.margin ?? 0.2) * 100)}%, or {Math.round((state?.settings.cashout?.liveMargin ?? 0.25) * 100)}% once games start.</li>
           <li>Betting closes at the week’s first kickoff, or sooner if a score changes.</li>
           <li>No betting against your own team. In your own game, only your team to win. Futures on your own team are open, and you can back it to outscore any other team.</li>
           <li>Other people see your bets once the week closes.</li>

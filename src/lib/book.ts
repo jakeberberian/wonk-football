@@ -255,7 +255,10 @@ export interface BookSettings {
     enabled?: boolean;
     /** Season-long line keys the commissioner is buying back. */
     futures?: string[];
+    /** Share kept before the week's first kickoff. */
     margin?: number;
+    /** Share kept once any game of the week has started. */
+    liveMargin?: number;
     minAgeMinutes?: number;
   };
 }
@@ -995,7 +998,7 @@ export const stakeCap = (market: Market, settings: BookSettings): number => {
   if ((WEEK_MARKETS as readonly string[]).includes(market) || (GAME_EXTRA_MARKETS as readonly string[]).includes(market)) {
     return settings.maxPropStake;
   }
-  return settings.maxFutureStake ?? 100;
+  return settings.maxFutureStake ?? 250;
 };
 
 /** The most a boosted bet can be on this line. */

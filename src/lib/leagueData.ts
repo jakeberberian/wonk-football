@@ -94,6 +94,17 @@ function isTrade(value: unknown): value is Trade {
   );
 }
 
+/** "Through Week N" for the last week whose games are all final, so the header follows the scores by itself. */
+export function throughLabel(games: readonly Game[]): string | null {
+  const weeks = [...new Set(games.map((g) => g.week))].sort((x, y) => x - y);
+  let through: number | null = null;
+  for (const w of weeks) {
+    if (games.filter((g) => g.week === w).every((g) => g.status === 'final')) through = w;
+    else break;
+  }
+  return through === null ? null : `Through Week ${through}`;
+}
+
 /** Throws with a plain explanation when the data can't be trusted. */
 export function parseLeague(value: unknown): LeagueData {
   if (!isObject(value)) throw new Error('League data is not an object.');
@@ -117,7 +128,7 @@ export function parseLeague(value: unknown): LeagueData {
   if (fatal.length) throw new Error(`League data problems: ${fatal.join(' ')}`);
   for (const p of problems) console.warn(p);
   return {
-    updatedLabel: isText(updatedLabel) ? updatedLabel : '',
+    updatedLabel: throughLabel(cleaned) ?? (isText(updatedLabel) ? updatedLabel : ''),
     teams,
     games: cleaned,
     trades: isObject(value.takes)

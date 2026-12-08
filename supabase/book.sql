@@ -823,6 +823,7 @@ declare
   fair_now numeric;
   p_model numeric := 1;
   model_ok boolean := true;
+  seasonal boolean := false;
 begin
   if coalesce((cfg ->> 'enabled')::boolean, true) is not true then
     return jsonb_build_object('reason', 'Cash out is off right now.');
@@ -850,9 +851,11 @@ begin
     mk := pos ->> 'market';
     k := concat(mk, ':', coalesce(pos ->> 'gameId', ''), ':', pos ->> 'pick');
     if mk <> all (weekly) then
-      if not coalesce((cfg -> 'futures') @> to_jsonb(k), false) then
+      -- Season-long: all of them when the commissioner has the switch on, otherwise only the lines listed.
+      if not (coalesce((cfg ->> 'futuresAll')::boolean, false) or coalesce((cfg -> 'futures') @> to_jsonb(k), false)) then
         return jsonb_build_object('reason', 'Season-long bets can''t be cashed out.');
       end if;
+      seasonal := true;
     elsif b.week is distinct from p_week then
       return jsonb_build_object('reason', 'That week is over.');
     end if;
@@ -907,6 +910,11 @@ begin
       p_model := p_model * least(0.999, greatest(0.001, fair_now));
     end if;
   end loop;
+
+  -- A season-long bet is only bought back at the model's number, never the rougher fallback.
+  if seasonal and not model_ok then
+    return jsonb_build_object('reason', 'There is no price on this one right now.');
+  end if;
 
   -- Worth what a win pays times the model's chance of it. A bet on a board with no model note falls back
   -- to its stake times how much likelier it is now than when it was taken.
@@ -1524,6 +1532,9 @@ begin
     if (payload -> 'enabled') is not null and jsonb_typeof(payload -> 'enabled') <> 'boolean' then
       return jsonb_build_object('error', 'Cash out is on or off.');
     end if;
+    if (payload -> 'futuresAll') is not null and jsonb_typeof(payload -> 'futuresAll') <> 'boolean' then
+      return jsonb_build_object('error', 'Season-long sell-back is on or off.');
+    end if;
     if (payload -> 'futures') is not null then
       if jsonb_typeof(payload -> 'futures') <> 'array' or jsonb_array_length(payload -> 'futures') > 200
          or exists (
@@ -1538,7 +1549,7 @@ begin
     update league_info
       set value = jsonb_set(value, '{cashout}',
         coalesce(value -> 'cashout', '{}'::jsonb)
-        || jsonb_strip_nulls(jsonb_build_object('enabled', payload -> 'enabled', 'futures', payload -> 'futures')), true)
+        || jsonb_strip_nulls(jsonb_build_object('enabled', payload -> 'enabled', 'futures', payload -> 'futures', 'futuresAll', payload -> 'futuresAll')), true)
       where key = 'book';
     return jsonb_build_object('ok', true, 'cashout', (select value -> 'cashout' from league_info where key = 'book'));
   end if;

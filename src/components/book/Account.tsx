@@ -6,6 +6,7 @@ import {
   describeBet,
   GAME_EXTRA_MARKETS,
   GAME_MARKETS,
+  MARKET_TITLES,
   WEEK_MARKETS,
   groupExposure,
   lineKey,
@@ -23,7 +24,16 @@ import type { Game } from '../../lib/types';
 import type { TeamInfo } from '../../lib/types';
 import { Segmented, type TeamLookup } from '../ui';
 import { formatDecimal, formatPrice } from '../../lib/odds';
-import { personBooks, riskLimits } from '../../lib/bookmaker';
+import {
+  BET_CLASSES,
+  betClass,
+  bookBy,
+  CLASS_TITLES,
+  easternDay,
+  personBooks,
+  riskLimits,
+  type BetClass,
+} from '../../lib/bookmaker';
 import { bucks, easternTime } from './parts';
 
 export type Act = (action: string, payload?: Record<string, unknown>) => Promise<Reply>;
@@ -518,13 +528,35 @@ function betWords(r: BetFactRow, games: readonly Game[], name: (id: string) => s
   return { title: text.title, detail: text.detail.replace(/ · $/, '') };
 }
 
-/** Every bet, newest first, as cards that read on a phone. Filter by person or status; download for a spreadsheet. */
+type BetTypeFilter = '' | BetClass;
+type BetSort = 'new' | 'stake' | 'win';
+type BetView = 'list' | 'market' | 'person' | 'day' | 'week';
+const SEEN_KEY = 'wonk-bets-seen';
+const dayWords = (day: string): string =>
+  new Date(`${day}T12:00:00`).toLocaleDateString('en-US', { month: 'short', day: 'numeric', weekday: 'short' });
+const signedBucks = (n: number): string => `${n < 0 ? '−' : n > 0 ? '+' : ''}${bucks(Math.abs(n))}`;
+const SELECT = 'min-h-10 min-w-0 flex-1 rounded-lg border border-faint/50 bg-page px-2 text-sm text-ink';
+
+/** Every bet, newest first, as cards that read on a phone. Filter by person, status, week, day or kind; download for a spreadsheet. */
 export function BetFact({ act, teams, games }: { act: Act; teams: TeamLookup; games: readonly Game[] }) {
   const [rows, setRows] = useState<BetFactRow[] | null>(null);
   const [error, setError] = useState('');
   const [all, setAll] = useState(false);
   const [status, setStatus] = useState<'all' | 'open' | 'settled'>('all');
   const [person, setPerson] = useState('');
+  const [week, setWeek] = useState('');
+  const [day, setDay] = useState('');
+  const [type, setType] = useState<BetTypeFilter>('');
+  const [sort, setSort] = useState<BetSort>('new');
+  const [view, setView] = useState<BetView>('list');
+  // When the commissioner last looked, so bets that came in since can be picked out.
+  const [seen] = useState(() => {
+    try {
+      return window.localStorage.getItem(SEEN_KEY) ?? '';
+    } catch {
+      return '';
+    }
+  });
 
   const load = useCallback(async () => {
     const reply = await act('betfact');
@@ -541,10 +573,61 @@ export function BetFact({ act, teams, games }: { act: Act; teams: TeamLookup; ga
     return () => window.clearInterval(timer);
   }, [load]);
 
+  // Remember the newest bet seen, once the list is on screen.
+  useEffect(() => {
+    if (!rows?.length) return;
+    const newest = rows.reduce((a, r) => (r.placed_at > a ? r.placed_at : a), '');
+    const timer = window.setTimeout(() => {
+      try {
+        window.localStorage.setItem(SEEN_KEY, newest);
+      } catch {
+        /* storage is a convenience only */
+      }
+    }, 4000);
+    return () => window.clearTimeout(timer);
+  }, [rows]);
+
+  const name = (id: string) => teams[id]?.name ?? id;
+  const bettors = useMemo(
+    () => [...new Map((rows ?? []).map((r) => [r.team_id, r.manager])).entries()].sort((a, b) => a[1].localeCompare(b[1])),
+    [rows],
+  );
+  const weeks = useMemo(() => [...new Set((rows ?? []).map((r) => r.week))].sort((a, b) => b - a), [rows]);
+  const days = useMemo(() => [...new Set((rows ?? []).map((r) => easternDay(r.placed_at)))].sort().reverse(), [rows]);
+  const today = easternDay(new Date().toISOString());
+  const newCount = seen ? (rows ?? []).filter((r) => r.placed_at > seen).length : 0;
+
+  const matching = useMemo(() => {
+    const list = (rows ?? []).filter(
+      (r) =>
+        (!person || r.team_id === person) &&
+        (status === 'all' || (status === 'open' ? r.result === 'open' : r.result !== 'open')) &&
+        (!week || r.week === Number(week)) &&
+        (!type || betClass(r.market) === type) &&
+        (!day || (day === 'new' ? r.placed_at > seen : easternDay(r.placed_at) === day)),
+    );
+    if (sort === 'stake') return [...list].sort((a, b) => b.stake - a.stake || b.placed_at.localeCompare(a.placed_at));
+    if (sort === 'win') return [...list].sort((a, b) => b.to_win - a.to_win || b.placed_at.localeCompare(a.placed_at));
+    return list;
+  }, [rows, person, status, week, type, day, sort, seen]);
+  const books = useMemo(() => bookBy(matching, () => 'all')[0], [matching]);
+  const grouped = useMemo(() => {
+    if (view === 'list') return [];
+    const keyOf: Record<Exclude<BetView, 'list'>, (r: BetFactRow) => string> = {
+      market: (r) => (r.is_parlay ? 'Parlays' : MARKET_TITLES[r.market as Market] ?? r.market),
+      person: (r) => r.manager,
+      day: (r) => easternDay(r.placed_at),
+      week: (r) => `Week ${String(r.week).padStart(2, '0')}`,
+    };
+    const out = bookBy(matching, keyOf[view]);
+    return view === 'day' || view === 'week'
+      ? out.sort((a, b) => b.key.localeCompare(a.key))
+      : out.sort((a, b) => b.handle - a.handle);
+  }, [matching, view]);
+
   if (error) return <p className="text-sm font-semibold text-bad">{error}</p>;
   if (!rows) return <p className="text-sm text-muted">Loading…</p>;
 
-  const name = (id: string) => teams[id]?.name ?? id;
   const download = () => {
     const url = URL.createObjectURL(new Blob([betFactCsv(rows)], { type: 'text/csv' }));
     const link = document.createElement('a');
@@ -553,14 +636,15 @@ export function BetFact({ act, teams, games }: { act: Act; teams: TeamLookup; ga
     link.click();
     URL.revokeObjectURL(url);
   };
-  const bettors = [...new Map(rows.map((r) => [r.team_id, r.manager])).entries()].sort((a, b) => a[1].localeCompare(b[1]));
-  const matching = rows.filter(
-    (r) =>
-      (!person || r.team_id === person) &&
-      (status === 'all' || (status === 'open' ? r.result === 'open' : r.result !== 'open')),
-  );
   const shown = all ? matching : matching.slice(0, 20);
-  const stake = matching.reduce((sum, r) => sum + r.stake, 0);
+  const filtered = Boolean(person || week || day || type || status !== 'all');
+  const clear = () => {
+    setPerson('');
+    setWeek('');
+    setDay('');
+    setType('');
+    setStatus('all');
+  };
 
   return (
     <div className="space-y-2" data-betfact>
@@ -576,12 +660,34 @@ export function BetFact({ act, teams, games }: { act: Act; teams: TeamLookup; ga
         ]}
       />
       <div className="flex items-center gap-2">
-        <select
-          aria-label="Person"
-          value={person}
-          onChange={(e) => setPerson(e.target.value)}
-          className="min-h-10 min-w-0 flex-1 rounded-lg border border-faint/50 bg-page px-2 text-sm text-ink"
-        >
+        <select aria-label="Week placed" data-filter-week value={week} onChange={(e) => setWeek(e.target.value)} className={SELECT}>
+          <option value="">Any week</option>
+          {weeks.map((w) => (
+            <option key={w} value={w}>
+              Week {w}
+            </option>
+          ))}
+        </select>
+        <select aria-label="Day placed" data-filter-day value={day} onChange={(e) => setDay(e.target.value)} className={SELECT}>
+          <option value="">Any day</option>
+          {newCount > 0 && <option value="new">New since last visit ({newCount})</option>}
+          {days.map((d) => (
+            <option key={d} value={d}>
+              {d === today ? 'Today' : dayWords(d)}
+            </option>
+          ))}
+        </select>
+      </div>
+      <div className="flex items-center gap-2">
+        <select aria-label="Kind of bet" data-filter-type value={type} onChange={(e) => setType(e.target.value as BetTypeFilter)} className={SELECT}>
+          <option value="">Every kind</option>
+          {BET_CLASSES.map((c) => (
+            <option key={c} value={c}>
+              {CLASS_TITLES[c]}
+            </option>
+          ))}
+        </select>
+        <select aria-label="Person" data-filter-person value={person} onChange={(e) => setPerson(e.target.value)} className={SELECT}>
           <option value="">Everyone</option>
           {bettors.map(([id, manager]) => (
             <option key={id} value={id}>
@@ -589,53 +695,113 @@ export function BetFact({ act, teams, games }: { act: Act; teams: TeamLookup; ga
             </option>
           ))}
         </select>
+      </div>
+      <div className="flex items-center gap-2">
+        <select aria-label="Sort" data-sort value={sort} onChange={(e) => setSort(e.target.value as BetSort)} className={SELECT}>
+          <option value="new">Newest first</option>
+          <option value="stake">Biggest stake</option>
+          <option value="win">Biggest to win</option>
+        </select>
+        <select aria-label="Show as" data-view value={view} onChange={(e) => setView(e.target.value as BetView)} className={SELECT}>
+          <option value="list">Each bet</option>
+          <option value="market">By market</option>
+          <option value="person">By person</option>
+          <option value="day">By day</option>
+          <option value="week">By week</option>
+        </select>
         <button
           type="button"
           onClick={download}
           disabled={!rows.length}
           className="min-h-10 shrink-0 rounded-lg bg-raised px-3 text-sm font-bold disabled:opacity-40"
         >
-          Download CSV
+          CSV
         </button>
       </div>
-      <p className="text-sm text-muted">
-        {matching.length} {matching.length === 1 ? 'bet' : 'bets'} · {bucks(stake)} in
+      <p className="flex flex-wrap items-center justify-between gap-x-3 text-sm text-muted" data-betfact-summary>
+        <span>
+          {matching.length} {matching.length === 1 ? 'bet' : 'bets'} · {bucks(books?.handle ?? 0)} in
+          {books && books.open > 0 ? ` · ${bucks(books.openToWin)} to win on ${bucks(books.open)} open` : ''}
+        </span>
+        {books && books.settled > 0 && (
+          <span className={`font-bold ${books.profit >= 0 ? 'text-in' : 'text-bad'}`} data-betfact-book>
+            Book {signedBucks(books.profit)} on {bucks(books.settled)} decided
+            {books.hold !== null ? ` (${(books.hold * 100).toFixed(0)}%)` : ''}
+          </span>
+        )}
+        {filtered && (
+          <button type="button" onClick={clear} data-filter-clear className="min-h-8 font-semibold text-accent">
+            Clear filters
+          </button>
+        )}
       </p>
       {!matching.length && <p className="text-sm text-muted">No bets match.</p>}
-      <ul>
-        {shown.map((r) => {
-          const text = betWords(r, games, name);
-          return (
-            <li key={r.bet_id} className="border-t border-line py-2" data-bet-row={r.bet_id}>
-              <div className="flex items-start justify-between gap-3">
-                <p className="min-w-0 text-sm">
-                  <span className="block font-bold leading-tight">{text.title}</span>
-                  <span className="block text-xs text-muted">{text.detail}</span>
-                </p>
-                <p className="shrink-0 text-right text-sm tabular-nums">
-                  <span className="block font-bold">{bucks(r.stake)}</span>
-                  <span className="block text-xs text-muted">
-                    at {formatPrice(r.price)}
+      {view !== 'list' && grouped.length > 0 && (
+        <table className="w-full text-sm tabular-nums" data-betfact-table>
+          <thead>
+            <tr className="text-left text-xs text-muted">
+              <th className="pb-1 font-medium">{view === 'market' ? 'Market' : view === 'person' ? 'Person' : view === 'day' ? 'Day' : 'Week'}</th>
+              <th className="pb-1 text-right font-medium">Bets</th>
+              <th className="pb-1 text-right font-medium">In</th>
+              <th className="pb-1 text-right font-medium">Open</th>
+              <th className="pb-1 text-right font-medium">Book</th>
+            </tr>
+          </thead>
+          <tbody>
+            {grouped.map((g) => (
+              <tr key={g.key} className="border-t border-line" data-group={g.key}>
+                <td className="py-1.5 pr-2 font-semibold">
+                  {view === 'day' ? (g.key === today ? 'Today' : dayWords(g.key)) : g.key.replace(/^Week 0/, 'Week ')}
+                </td>
+                <td className="py-1.5 text-right">{g.bets}</td>
+                <td className="py-1.5 text-right">{bucks(g.handle)}</td>
+                <td className="py-1.5 text-right text-muted">{g.open ? bucks(g.open) : '–'}</td>
+                <td className={`py-1.5 text-right font-bold ${g.settled === 0 ? 'text-muted' : g.profit >= 0 ? 'text-in' : 'text-bad'}`}>
+                  {g.settled === 0 ? '–' : signedBucks(g.profit)}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+      {view === 'list' && (
+        <ul>
+          {shown.map((r) => {
+            const text = betWords(r, games, name);
+            const fresh = seen !== '' && r.placed_at > seen;
+            return (
+              <li key={r.bet_id} className="border-t border-line py-2" data-bet-row={r.bet_id} data-new={fresh ? '' : undefined}>
+                <div className="flex items-start justify-between gap-3">
+                  <p className="min-w-0 text-sm">
+                    <span className="block font-bold leading-tight">
+                      {text.title}
+                      {fresh && <span className="ml-2 rounded bg-accent px-1.5 py-0.5 text-[11px] font-extrabold text-page">New</span>}
+                    </span>
+                    <span className="block text-xs text-muted">{text.detail}</span>
+                  </p>
+                  <p className="shrink-0 text-right text-sm tabular-nums">
+                    <span className="block font-bold">{bucks(r.stake)}</span>
+                    <span className="block text-xs text-muted">at {formatPrice(r.price)}</span>
+                  </p>
+                </div>
+                <p className="mt-0.5 flex items-center justify-between gap-3 text-xs text-muted">
+                  <span className="min-w-0 truncate">
+                    <b className="text-ink">{r.manager}</b> · {easternTime(r.placed_at)}
+                  </span>
+                  <span
+                    className={`shrink-0 font-bold ${r.net === null ? '' : r.net > 0 ? 'text-in' : r.net < 0 ? 'text-bad' : ''}`}
+                  >
+                    {r.result === 'open'
+                      ? `Open · to win ${bucks(r.to_win)}`
+                      : `${RESULT_WORDS[r.result]}${r.net === null ? '' : ` · ${bucks(r.net)}`}`}
                   </span>
                 </p>
-              </div>
-              <p className="mt-0.5 flex items-center justify-between gap-3 text-xs text-muted">
-                <span className="min-w-0 truncate">
-                  <b className="text-ink">{r.manager}</b> · {easternTime(r.placed_at)}
-                </span>
-                <span
-                  className={`shrink-0 font-bold ${r.net === null ? '' : r.net > 0 ? 'text-in' : r.net < 0 ? 'text-bad' : ''}`}
-                >
-                  {r.result === 'open'
-                    ? `Open · to win ${bucks(r.to_win)}`
-                    : `${RESULT_WORDS[r.result]}${r.net === null ? '' : ` · ${bucks(r.net)}`}`}
-                </span>
-              </p>
-            </li>
-          );
-        })}
-      </ul>
-      {matching.length > 20 && (
+              </li>
+            );
+          })}
+        </ul>
+      )}
+      {view === 'list' && matching.length > 20 && (
         <button type="button" onClick={() => setAll(!all)} className="min-h-10 text-sm font-semibold text-accent">
           {all ? 'Show fewer' : `Show all ${matching.length}`}
         </button>

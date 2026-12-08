@@ -502,6 +502,46 @@ export function resultsByWeek(rows: readonly BetFactRow[]): WeekResult[] {
   return [...weeks.values()].sort((a, b) => a.week - b.week);
 }
 
+/** One line of a breakdown: what came in, what is still open, and what the book kept on decided bets. */
+export interface BookRow {
+  key: string;
+  bets: number;
+  handle: number;
+  /** Stake still riding on bets not yet decided. */
+  open: number;
+  /** What the open bets would pay out in profit if every one won. */
+  openToWin: number;
+  /** Stakes on decided bets. */
+  settled: number;
+  /** Money the book kept on decided bets (negative when it lost). */
+  profit: number;
+  /** Profit as a share of settled stakes, or null before anything is decided. */
+  hold: number | null;
+}
+
+/** Groups bets by whatever the caller picks (market, person, day, week). Cancelled bets are left out. */
+export function bookBy(rows: readonly BetFactRow[], keyOf: (r: BetFactRow) => string): BookRow[] {
+  const groups = new Map<string, BookRow>();
+  for (const r of rows) {
+    if (r.voided) continue;
+    const key = keyOf(r);
+    let g = groups.get(key);
+    if (!g) groups.set(key, (g = { key, bets: 0, handle: 0, open: 0, openToWin: 0, settled: 0, profit: 0, hold: null }));
+    const stake = r.free ? 0 : r.stake;
+    g.bets += 1;
+    g.handle += stake;
+    if (r.result === 'open') {
+      g.open += stake;
+      g.openToWin += r.to_win;
+    } else if (r.net !== null && r.result !== 'void') {
+      g.settled += stake;
+      g.profit -= r.net;
+    }
+  }
+  for (const g of groups.values()) g.hold = g.settled > 0 ? g.profit / g.settled : null;
+  return [...groups.values()];
+}
+
 /** Per-market summary of what the book has taken and kept. */
 export interface MarketRow {
   market: Market | 'parlay';

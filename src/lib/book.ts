@@ -265,6 +265,8 @@ export interface BookSettings {
     enabled?: boolean;
     /** Season-long line keys the commissioner is buying back. */
     futures?: string[];
+    /** Every season-long bet can be sold back, at the model's price. */
+    futuresAll?: boolean;
     /** Share kept before the week's first kickoff. */
     margin?: number;
     /** Share kept once any game of the week has started. */

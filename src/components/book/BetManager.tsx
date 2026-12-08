@@ -639,6 +639,7 @@ function BoostSetup({ state, act }: { state: BookState; act: Act }) {
 /** The two switches that decide how the book protects itself. */
 function LineRules({ state, act }: { state: BookState; act: Act }) {
   const cashout = state.settings.cashout?.enabled !== false;
+  const futuresAll = state.settings.cashout?.futuresAll === true;
   const risk = state.settings.risk?.enabled !== false;
   const row = 'flex items-center justify-between gap-3 border-t border-line py-2';
   return (
@@ -665,7 +666,7 @@ function LineRules({ state, act }: { state: BookState; act: Act }) {
         <p className="min-w-0 text-sm">
           <span className="block font-semibold">Sell-back</span>
           <span className="block text-xs text-muted">
-            Weekly bets can be sold back for 20% off.
+            Weekly bets can be sold back for 20% off, 25% once games start.
           </span>
         </p>
         <button
@@ -676,6 +677,23 @@ function LineRules({ state, act }: { state: BookState; act: Act }) {
           className="min-h-10 shrink-0 rounded-full border border-line px-4 text-sm font-bold"
         >
           {cashout ? 'On' : 'Off'}
+        </button>
+      </div>
+      <div className={row}>
+        <p className="min-w-0 text-sm">
+          <span className="block font-semibold">Sell back season-long bets</span>
+          <span className="block text-xs text-muted">
+            Futures, standings and specials, at the model&rsquo;s price less the same margin. Only while a board is open.
+          </span>
+        </p>
+        <button
+          type="button"
+          aria-pressed={futuresAll}
+          data-futures-switch
+          onClick={() => void act('cashoutset', { futuresAll: !futuresAll })}
+          className="min-h-10 shrink-0 rounded-full border border-line px-4 text-sm font-bold"
+        >
+          {futuresAll ? 'On' : 'Off'}
         </button>
       </div>
     </section>

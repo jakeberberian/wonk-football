@@ -1,7 +1,7 @@
 'use client';
 
-import { useState } from 'react';
-import { describeBet, parlayRoom, winReturn, type BoardLine, type BookState } from '../../lib/book';
+import { useState, type ReactNode } from 'react';
+import { describeBet, freeParlayOffer, parlayRoom, winReturn, type BoardLine, type BookState } from '../../lib/book';
 import { formatPrice, PARLAY, parlayPrice } from '../../lib/odds';
 import type { Game, TeamInfo } from '../../lib/types';
 import type { TeamLookup } from '../ui';
@@ -26,6 +26,7 @@ export function ParlaySlip({
   onAccept,
   onClear,
   onPlaced,
+  toggle,
 }: {
   legs: ReadonlyArray<{ line: BoardLine; seenPrice: number; seenLine: number | null }>;
   /** Someone outside the league: everything works but placing the parlay. */
@@ -44,8 +45,11 @@ export function ParlaySlip({
   onAccept: () => void;
   onClear: () => void;
   onPlaced: () => void;
+  /** The parlay / singles switch, shown under the title. */
+  toggle?: ReactNode;
 }) {
   const [text, setText] = useState('');
+  const [useFree, setUseFree] = useState(false);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const me = state.me;
@@ -54,8 +58,11 @@ export function ParlaySlip({
   const moved = legs.some((l) => l.line.price !== l.seenPrice || l.line.line !== l.seenLine);
   const room = me ? parlayRoom(me.bets, week, state.settings) : state.settings.maxParlayStake;
   const most = me ? Math.floor(Math.min(room, me.available)) : room;
-  const stake = Number(text);
-  const valid = Number.isInteger(stake) && stake >= 1 && stake <= most;
+  // The week's free parlay: a fixed stake the house pays, for enough legs.
+  const offer = me ? freeParlayOffer(state.settings, me.bets, week) : null;
+  const free = offer !== null && useFree && legs.length >= offer.minLegs;
+  const stake = free ? offer.stake : Number(text);
+  const valid = free || (Number.isInteger(stake) && stake >= 1 && stake <= most);
 
   const place = async (event: { preventDefault: () => void }) => {
     event.preventDefault();
@@ -71,6 +78,7 @@ export function ParlaySlip({
       legs: legs.map((l) => ({ key: l.line.key, price: l.line.price, line: l.line.line })),
       stake,
       price,
+      ...(free ? { free: true } : {}),
     });
     setBusy(false);
     if (reply.error) setError(reply.error);
@@ -89,10 +97,11 @@ export function ParlaySlip({
             Parlay: {legs.length} {legs.length === 1 ? 'leg' : 'legs'}
           </p>
           {price !== null && <span className="text-lg font-extrabold tabular-nums text-accent">{formatPrice(price)}</span>}
-          <button type="button" aria-label="Clear parlay" onClick={onClear} className="-m-2 min-h-10 min-w-10">
+          <button type="button" aria-label="Clear slip" onClick={onClear} className="-m-2 min-h-10 min-w-10">
             ✕
           </button>
         </div>
+        {toggle}
         <ul className="mt-1">
           {legs.map(({ line }) => {
             const leg = describeBet(line, week, games, (id) => teams[id].name);
@@ -134,7 +143,7 @@ export function ParlaySlip({
               Use the new prices
             </button>
           </div>
-        ) : most < 1 ? (
+        ) : most < 1 && !free && !(offer && legs.length >= offer.minLegs) ? (
           <p className="mt-2 text-sm font-semibold text-bad">
             {room < 1
               ? `You’ve used this week’s $${state.settings.maxParlayStake} parlay limit.`
@@ -142,7 +151,35 @@ export function ParlaySlip({
           </p>
         ) : (
           <form onSubmit={place} className="mt-2 space-y-2">
-            <div className="flex items-center gap-2">
+            {offer && (
+              <div data-free-toggle className="rounded-lg border border-in/60 px-3 py-2 text-sm">
+                {legs.length >= offer.minLegs ? (
+                  <label className="flex min-h-10 cursor-pointer items-center gap-3">
+                    <input
+                      type="checkbox"
+                      checked={useFree}
+                      onChange={(e) => {
+                        setUseFree(e.target.checked);
+                        setError('');
+                      }}
+                      className="h-5 w-5 accent-accent"
+                    />
+                    <span className="min-w-0 flex-1">
+                      <strong className="text-in">Use my free ${offer.stake} parlay</strong>
+                      <span className="block text-xs text-muted">
+                        A win pays the profit. A loss costs nothing. One a week. No sell-back.
+                      </span>
+                    </span>
+                  </label>
+                ) : (
+                  <p className="text-muted">
+                    Add {offer.minLegs - legs.length} more {offer.minLegs - legs.length === 1 ? 'leg' : 'legs'} to use your free $
+                    {offer.stake} parlay.
+                  </p>
+                )}
+              </div>
+            )}
+            <div className={`flex items-center gap-2 ${free ? 'hidden' : ''}`}>
               <label className="flex min-h-11 w-28 shrink-0 items-center rounded-lg border border-faint/50 bg-page px-3">
                 <span className="text-muted">$</span>
                 <span className="sr-only">Parlay stake</span>
@@ -179,17 +216,20 @@ export function ParlaySlip({
                 </button>
               </div>
             </div>
-            <p className="text-xs text-muted">
-              ${state.settings.maxParlayStake} a week on parlays. You can put up to ${most} on this one.
-            </p>
-            {text !== '' && !valid && <p className="text-sm font-semibold text-bad">Enter $1 to ${most}.</p>}
+            {!free && (
+              <p className="text-xs text-muted">
+                ${state.settings.maxParlayStake} a week on parlays. You can put up to ${most} on this one.
+              </p>
+            )}
+            {!free && text !== '' && !valid && <p className="text-sm font-semibold text-bad">Enter $1 to ${most}.</p>}
             {valid && price !== null && (
               <p className="flex justify-between text-sm">
                 <span className="text-muted">
                   To win <strong className="text-in">{bucks(winReturn(stake, price) - stake)}</strong>
                 </span>
                 <span className="text-muted">
-                  Returns <strong className="text-ink">{bucks(winReturn(stake, price))}</strong>
+                  {free ? 'Costs' : 'Returns'}{' '}
+                  <strong className="text-ink">{free ? bucks(0) : bucks(winReturn(stake, price))}</strong>
                 </span>
               </p>
             )}
@@ -207,9 +247,11 @@ export function ParlaySlip({
                 ? 'Sign in with a team PIN to bet'
                 : busy
                   ? 'Placing…'
-                  : valid
-                    ? `Place $${stake} parlay`
-                    : 'Place parlay'}
+                  : free
+                    ? `Place free $${stake} parlay`
+                    : valid
+                      ? `Place $${stake} parlay`
+                      : 'Place parlay'}
             </button>
             {guest && <p className="text-center text-xs text-muted">Guests can build parlays but not place them.</p>}
           </form>

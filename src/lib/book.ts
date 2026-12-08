@@ -216,7 +216,15 @@ export interface Bet {
   cashedAt?: string | null;
   /** Taken at the Bet of the Week price. */
   boosted?: boolean;
+  /** A free parlay: the house paid the stake, so a win pays the profit only. */
+  free?: boolean;
 }
+
+/** What a bet cost the bettor: nothing for a free bet. */
+export const betCost = (b: Pick<Bet, 'stake' | 'free'>): number => (b.free ? 0 : b.stake);
+
+/** What a settled bet did to the bankroll. */
+export const betNet = (b: Pick<Bet, 'stake' | 'free' | 'paid'>): number => b.paid - betCost(b);
 
 export interface LeaderRow {
   teamId: string;
@@ -251,6 +259,8 @@ export interface BookSettings {
   };
   /** The weekly boost token: on or off, how much bigger the profit is, and the most one boosted bet can be. */
   boost?: { enabled?: boolean; pct?: number; maxStake?: number };
+  /** The weekly free parlay: one a week, a fixed stake the house pays, a win pays the profit only. */
+  freeParlay?: { enabled?: boolean; stake?: number; minLegs?: number };
   cashout?: {
     enabled?: boolean;
     /** Season-long line keys the commissioner is buying back. */
@@ -382,6 +392,8 @@ export interface BetFactRow {
   cashed_at: string | null;
   cashout_value: number | null;
   cashout_margin: number | null;
+  /** A free parlay: the house paid the stake. */
+  free?: boolean;
 }
 
 const csvCell = (value: unknown): string => {
@@ -1106,7 +1118,7 @@ export const parlayRoom = (bets: readonly Bet[], week: number, settings: BookSet
     0,
     settings.maxParlayStake -
       bets
-        .filter((b) => b.market === 'parlay' && b.week === week && b.result !== 'void')
+        .filter((b) => b.market === 'parlay' && b.week === week && b.result !== 'void' && !b.free)
         .reduce((sum, b) => sum + b.stake, 0),
   );
 
@@ -1463,3 +1475,15 @@ export function boardChanges(
   if (fresh.length) out.push('New on the board', ...fresh.map((t) => `  ${t}`), '');
   return { count, text: count ? `What would move (Week ${week})\n\n${out.join('\n').trim()}` : '' };
 }
+
+/** The free parlay on offer this week, or null when it's off or already used. */
+export const freeParlayOffer = (
+  settings: BookSettings,
+  bets: readonly Bet[] | undefined,
+  week: number,
+): { stake: number; minLegs: number } | null => {
+  const f = settings.freeParlay;
+  if (!f?.enabled || !f.stake) return null;
+  if ((bets ?? []).some((b) => b.free && b.week === week && b.result !== 'void')) return null;
+  return { stake: f.stake, minLegs: f.minLegs ?? 3 };
+};

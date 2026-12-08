@@ -2,6 +2,7 @@
 
 import { Fragment, useState } from 'react';
 import {
+  freeParlayOffer,
   usedBoost,
   type Bet,
   type BookSettings,
@@ -45,6 +46,30 @@ export function BoostBanner({
       <strong className="text-accent">Boost: +{boost.pct ?? 25}% on one bet a week.</strong>{' '}
       <span className="text-muted">
         {used ? 'You’ve used this week’s.' : `Turn it on in the bet slip for any bet of $${boost.maxStake ?? 25} or less.`}
+      </span>
+    </p>
+  );
+}
+
+/** The week's free parlay, while there is one to use. */
+export function FreeParlayBanner({
+  week,
+  settings,
+  bets,
+}: {
+  week: number;
+  settings: BookSettings;
+  bets: readonly Bet[] | undefined;
+}) {
+  if (!settings.freeParlay?.enabled) return null;
+  const offer = freeParlayOffer(settings, bets, week);
+  return (
+    <p data-free-banner className="rounded-xl border border-in/60 bg-card px-3 py-2 text-sm">
+      <strong className="text-in">Free ${settings.freeParlay.stake} parlay this week.</strong>{' '}
+      <span className="text-muted">
+        {offer
+          ? `Pick ${offer.minLegs} or more game lines and turn it on in the slip. A win pays the profit. A loss costs nothing.`
+          : 'You’ve used this week’s.'}
       </span>
     </p>
   );

@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useRef, useState } from 'react';
-import { describeBet, type Bet, type BookState, type LeaderRow } from '../../lib/book';
+import { betNet, describeBet, type Bet, type BookState, type LeaderRow } from '../../lib/book';
 import type { Reply } from '../../hooks/useBook';
 import { formatPrice } from '../../lib/odds';
 import type { Game } from '../../lib/types';
@@ -109,7 +109,7 @@ function Slip({
             ? `cashed out for ${bucks(bet.paid)}`
             : `lost ${bucks(bet.stake)}`;
   const won = bet.result === 'won';
-  const profit = Math.round((bet.paid - bet.stake) * 100) / 100;
+  const profit = Math.round(betNet(bet) * 100) / 100;
   const open = bet.result === 'open';
   return (
     <li
@@ -144,7 +144,7 @@ function Slip({
       )}
       <div className="mt-2 flex items-end justify-between gap-3 tabular-nums" data-stakes>
         <p>
-          <span className="block text-xs text-muted">You bet</span>
+          <span className="block text-xs text-muted">{bet.free ? 'Free bet' : 'You bet'}</span>
           <span className="text-xl font-extrabold leading-none" data-stake>
             {bucks(bet.stake)}
           </span>{' '}
@@ -152,13 +152,21 @@ function Slip({
         </p>
         <p className="text-right">
           <span className="block text-xs text-muted">
-            {open ? 'Returns if it wins' : won ? 'Paid' : bet.result === 'void' ? 'Refunded' : bet.result === 'cashed' ? 'Cashed out' : 'Lost'}
+            {open ? (bet.free ? 'Wins' : 'Returns if it wins') : won ? 'Paid' : bet.result === 'void' ? 'Refunded' : bet.result === 'cashed' ? 'Cashed out' : 'Lost'}
           </span>
           <span
             className={`text-xl font-extrabold leading-none ${won ? 'text-in' : bet.result === 'lost' ? 'text-bad' : ''}`}
             data-profit={won && profit > 0 ? '' : undefined}
           >
-            {open ? bucks(bet.returns) : won ? `+${bucks(profit)}` : bet.result === 'lost' ? `−${bucks(bet.stake)}` : bucks(bet.paid)}
+            {open
+              ? bucks(bet.free ? bet.returns - bet.stake : bet.returns)
+              : won
+                ? `+${bucks(profit)}`
+                : bet.result === 'lost'
+                  ? bet.free
+                    ? bucks(0)
+                    : `−${bucks(bet.stake)}`
+                  : bucks(bet.paid)}
           </span>
         </p>
       </div>
@@ -187,7 +195,7 @@ function WinBanner({ wins, onOpen }: { wins: readonly Bet[]; onOpen: () => void 
     setFresh(wins.filter((b) => !seen.has(String(b.id))));
   }, [wins]);
   if (!fresh.length) return null;
-  const profit = fresh.reduce((sum, b) => sum + (b.paid - b.stake), 0);
+  const profit = fresh.reduce((sum, b) => sum + betNet(b), 0);
   const dismiss = () => {
     try {
       window.localStorage.setItem(SEEN_WINS, JSON.stringify([...new Set([...readSeen(), ...wins.map((b) => String(b.id))])]));
@@ -249,10 +257,10 @@ export function MyBets({
   const open = me.bets.filter((b) => b.result === 'open');
   const settled = me.bets.filter((b) => b.result !== 'open');
   const atRisk = open.reduce((sum, b) => sum + b.stake, 0);
-  const net = settled.reduce((sum, b) => sum + b.paid - b.stake, 0);
+  const net = settled.reduce((sum, b) => sum + betNet(b), 0);
   const wins = settled.filter((b) => b.result === 'won');
   const losses = settled.filter((b) => b.result === 'lost');
-  const best = wins.reduce((top, b) => Math.max(top, b.paid - b.stake), 0);
+  const best = wins.reduce((top, b) => Math.max(top, betNet(b)), 0);
   const shown = filter === 'open' ? [] : filter === 'won' ? wins : filter === 'lost' ? losses : settled;
   return (
     <div className="space-y-6">

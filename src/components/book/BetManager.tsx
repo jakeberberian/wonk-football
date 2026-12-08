@@ -180,6 +180,7 @@ function Rules({ state, teams, games, act }: { state: BookState; teams: TeamLook
         </p>
       </section>
       <BoostSetup state={state} act={act} />
+      <FreeParlaySetup state={state} act={act} />
       <RiskStatus
         board={state.board?.lines ?? []}
         limits={riskLimits(state.settings)}
@@ -481,6 +482,81 @@ function TakeDown({
         ))}
       </div>
       {error && <p className="mt-1 text-sm font-semibold text-bad">{error}</p>}
+    </section>
+  );
+}
+
+/** The weekly free parlay: on or off, the stake the house pays, and the fewest legs. */
+function FreeParlaySetup({ state, act }: { state: BookState; act: Act }) {
+  const live = state.settings.freeParlay;
+  const [enabled, setEnabled] = useState(live?.enabled === true);
+  const [stake, setStake] = useState(String(live?.stake ?? 25));
+  const [minLegs, setMinLegs] = useState(String(live?.minLegs ?? 3));
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState<{ text: string; bad: boolean } | null>(null);
+  const save = async (on: boolean) => {
+    setBusy(true);
+    const reply = await act('freeset', { enabled: on, stake: Number(stake), minLegs: Number(minLegs) });
+    setBusy(false);
+    if (reply.error) setMessage({ text: reply.error, bad: true });
+    else {
+      setEnabled(on);
+      setMessage({ text: on ? 'The free parlay is on.' : 'The free parlay is off.', bad: false });
+    }
+  };
+  const field = 'mt-1 min-h-11 w-full rounded-lg border border-faint/50 bg-page px-2 text-sm text-ink';
+  return (
+    <section data-free-setup aria-label="Free parlay" className="space-y-2">
+      <h3 className="text-sm font-bold">Free parlay</h3>
+      <p className="text-xs text-muted">
+        One per person per week, ${stake} paid by the house. A win pays the profit only and a loss costs nothing. Not for sell-back.
+      </p>
+      <p className="text-sm" data-free-live>
+        {enabled ? <strong className="text-in">On: ${live?.stake ?? stake} on {live?.minLegs ?? minLegs}+ legs</strong> : <strong>Off</strong>}
+      </p>
+      <div className="grid grid-cols-2 gap-2">
+        <label className="block text-xs text-muted">
+          Free stake
+          <select value={stake} onChange={(e) => setStake(e.target.value)} data-free-stake className={field}>
+            {[10, 25, 50, 100].map((p) => (
+              <option key={p} value={p}>
+                ${p}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label className="block text-xs text-muted">
+          Fewest legs
+          <select value={minLegs} onChange={(e) => setMinLegs(e.target.value)} data-free-legs className={field}>
+            {[2, 3, 4, 5].map((p) => (
+              <option key={p} value={p}>
+                {p} legs
+              </option>
+            ))}
+          </select>
+        </label>
+      </div>
+      <div className="flex gap-2">
+        <button type="button" data-free-save disabled={busy} onClick={() => save(true)} className={PRIMARY}>
+          {enabled ? 'Save free parlay' : 'Turn free parlay on'}
+        </button>
+        {enabled && (
+          <button
+            type="button"
+            data-free-off
+            disabled={busy}
+            onClick={() => save(false)}
+            className="min-h-11 rounded-lg bg-raised px-4 text-sm font-semibold disabled:opacity-40"
+          >
+            Turn off
+          </button>
+        )}
+      </div>
+      {message && (
+        <p role="status" className={`text-sm font-semibold ${message.bad ? 'text-bad' : 'text-in'}`}>
+          {message.text}
+        </p>
+      )}
     </section>
   );
 }

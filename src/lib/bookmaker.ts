@@ -466,8 +466,8 @@ export function handleByDay(rows: readonly BetFactRow[]): DayRow[] {
     const day = easternDay(r.placed_at);
     let row = days.get(day);
     if (!row) days.set(day, (row = { day, games: 0, props: 0, futures: 0, parlays: 0, total: 0 }));
-    row[betClass(r.market)] += r.stake;
-    row.total += r.stake;
+    row[betClass(r.market)] += r.free ? 0 : r.stake;
+    row.total += r.free ? 0 : r.stake;
   }
   return [...days.values()].sort((a, b) => a.day.localeCompare(b.day));
 }
@@ -495,7 +495,7 @@ export function resultsByWeek(rows: readonly BetFactRow[]): WeekResult[] {
       );
     }
     w.profit -= r.net;
-    w.settled += r.stake;
+    w.settled += r.free ? 0 : r.stake;
     w.bets += 1;
     w.byClass[betClass(r.market)] -= r.net;
   }
@@ -518,9 +518,9 @@ export function byMarket(rows: readonly BetFactRow[]): MarketRow[] {
     let m = markets.get(r.market);
     if (!m) markets.set(r.market, (m = { market: r.market, bets: 0, handle: 0, settled: 0, profit: 0 }));
     m.bets += 1;
-    m.handle += r.stake;
+    m.handle += r.free ? 0 : r.stake;
     if (r.net !== null && r.result !== 'open' && r.result !== 'void') {
-      m.settled += r.stake;
+      m.settled += r.free ? 0 : r.stake;
       m.profit -= r.net;
     }
   }

@@ -8,11 +8,10 @@ import type { GameModel, SimulationResult, TeamRecord } from '../lib/simulator';
 import type { Game, TeamInfo } from '../lib/types';
 import { needsLines, SignIn, Wallet, type Act } from './book/Account';
 import { BetManager } from './book/BetManager';
-import { BetSlip } from './book/BetSlip';
-import { BoostBanner, FuturesBoard, GameLinesBoard, PropsBoard } from './book/Markets';
+import { BoostBanner, FreeParlayBanner, FuturesBoard, GameLinesBoard, PropsBoard } from './book/Markets';
 import { easternTime, type Counter } from './book/parts';
-import { ParlaySlip } from './book/ParlaySlip';
 import { Leaders, MyBets } from './book/Records';
+import { Slip, type Pick } from './book/Slip';
 import { Heading, Section, Segmented, type TeamLookup } from './ui';
 
 type View = 'games' | 'props' | 'futures' | 'mine' | 'leaders' | 'manager';
@@ -58,10 +57,10 @@ export function Sportsbook({
 }) {
   const { state, status, act, signOut } = book;
   const [chosenView, setView] = useState<View>('games');
-  const [slip, setSlip] = useState<{ key: string; boardId: number; price: number; line: number | null } | null>(null);
   const [signingIn, setSigningIn] = useState(false);
-  const [parlaying, setParlaying] = useState(false);
-  const [legs, setLegs] = useState<Array<{ key: string; price: number; line: number | null }>>([]);
+  // Everything tapped so far, with the price it had then. Two or more picks make a parlay unless it's switched off.
+  const [picks, setPicks] = useState<Array<{ key: string; price: number; line: number | null }>>([]);
+  const [asParlay, setAsParlay] = useState(true);
 
   // The week this page would price, from its own copy of the scores.
   const localWeek = useMemo(() => {
@@ -94,38 +93,26 @@ export function Sportsbook({
   const weekGames = useMemo(() => games.filter((g) => g.week === week), [games, week]);
 
   const blocked = (line: BoardLine) => (me && week !== null ? blockedReason(line, me, week, games) : null);
-  // Parlays are built from the game lines only.
-  const building = parlaying && view === 'games' && posted?.open === true;
-  // Legs from this board, with today's prices.
-  const parlayLegs = posted?.open
-    ? legs.flatMap((leg) => {
-        const line = posted.lines.find((l) => l.key === leg.key);
-        return line ? [{ line, seenPrice: leg.price, seenLine: leg.line }] : [];
+  // The picks that are still on the board, with today's prices.
+  const slipPicks: Pick[] = posted?.open
+    ? picks.flatMap((pick) => {
+        const line = posted.lines.find((l) => l.key === pick.key);
+        return line ? [{ line, seenPrice: pick.price, seenLine: pick.line }] : [];
       })
     : [];
+  const keep = () => slipPicks.map((p) => ({ key: p.line.key, price: p.seenPrice, line: p.seenLine }));
 
-  const toggleLeg = (line: BoardLine) => {
-    const kept = parlayLegs.map((leg) => ({ key: leg.line.key, price: leg.seenPrice, line: leg.seenLine }));
-    if (kept.some((leg) => leg.key === line.key)) {
-      setLegs(kept.filter((leg) => leg.key !== line.key));
+  const togglePick = (line: BoardLine) => {
+    if (slipPicks.some((p) => p.line.key === line.key)) {
+      setPicks(keep().filter((p) => p.key !== line.key));
       return;
     }
-    const reason = blocked(line);
+    const reason = line.suspended ? (line.why ?? 'This line is down right now.') : blocked(line);
     if (reason) {
       onToast(reason);
       return;
     }
-    if (line.market !== 'moneyline' && line.market !== 'spread' && line.market !== 'total') {
-      onToast('Parlays use the spread, total and moneyline only.');
-      return;
-    }
-    // One leg per matchup, so a second tap in the same game swaps it.
-    const others = kept.filter((leg) => posted?.lines.find((l) => l.key === leg.key)?.gameId !== line.gameId);
-    if (others.length >= PARLAY.maxLegs) {
-      onToast(`Parlays stop at ${PARLAY.maxLegs} legs. Remove one first.`);
-      return;
-    }
-    setLegs([...others, { key: line.key, price: line.price, line: line.line }]);
+    setPicks([...keep(), { key: line.key, price: line.price, line: line.line }]);
   };
 
   // Ready-made parlays: the same slip and the same checks, just filled in.
@@ -138,9 +125,8 @@ export function Sportsbook({
       : [];
   const pickFeatured = (parlay: FeaturedParlay) => {
     if (!posted) return;
-    setSlip(null);
-    setParlaying(true);
-    setLegs(
+    setAsParlay(true);
+    setPicks(
       parlay.keys.flatMap((key) => {
         const line = posted.lines.find((l) => l.key === key);
         return line ? [{ key, price: line.price, line: line.line }] : [];
@@ -150,24 +136,16 @@ export function Sportsbook({
 
   const counter: Counter = {
     open: posted !== null && posted.open,
-    selected: (key) => (building ? parlayLegs.some((leg) => leg.line.key === key) : slip?.key === key),
+    selected: (key) => slipPicks.some((p) => p.line.key === key),
     blocked,
-    pick: (line) => {
-      if (building) toggleLeg(line);
-      else {
-        setSlip((current) =>
-          current?.key === line.key || !posted ? null : { key: line.key, boardId: posted.id, price: line.price, line: line.line },
-        );
-      }
-    },
+    pick: togglePick,
   };
   /** A guest who wants to place the bet: open the sign in card at the top. */
   const startSignIn = () => {
     setSigningIn(true);
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
-  const slipLine = !building && slip && posted?.open ? posted.lines.find((l) => l.key === slip.key) : undefined;
-  const showParlaySlip = building && parlayLegs.length > 0;
+  const showSlip = (view === 'games' || view === 'props' || view === 'futures') && slipPicks.length > 0;
 
   const post = async () => {
     if (!localBoard || localWeek === null) return { error: 'Prices aren’t ready yet.' };
@@ -194,8 +172,11 @@ export function Sportsbook({
       );
     }
     const featured =
-      !building && view !== 'futures' ? (
-        <BoostBanner week={week} settings={settings} bets={state?.me?.bets} />
+      view !== 'futures' ? (
+        <>
+          <FreeParlayBanner week={week} settings={settings} bets={state?.me?.bets} />
+          <BoostBanner week={week} settings={settings} bets={state?.me?.bets} />
+        </>
       ) : null;
     if (view === 'games') {
       return (
@@ -208,7 +189,6 @@ export function Sportsbook({
           records={records}
           myTeamId={me ?? myTeamId}
           counter={counter}
-          showExtras={!building}
         />
         </>
       );
@@ -278,7 +258,7 @@ export function Sportsbook({
   }
 
   return (
-    <div className={`mx-auto max-w-2xl space-y-4 ${showParlaySlip ? 'pb-[26rem]' : slipLine ? 'pb-64' : ''}`}>
+    <div className={`mx-auto max-w-2xl space-y-4 ${showSlip ? 'pb-[26rem]' : ''}`}>
       <Section>
         <Heading
           title="Wonk Sportsbook"
@@ -292,8 +272,7 @@ export function Sportsbook({
             act={looking ? gateAct : act}
             guest={looking}
             signOut={() => {
-              setSlip(null);
-              setLegs([]);
+              setPicks([]);
               setSigningIn(false);
               void signOut();
             }}
@@ -350,25 +329,12 @@ export function Sportsbook({
 
       {view === 'games' && posted?.open && (
         <div className="space-y-2">
-          <Segmented
-            label="Bet type"
-            value={parlaying ? 'parlay' : 'single'}
-            onChange={(next) => {
-              setSlip(null);
-              setParlaying(next === 'parlay');
-            }}
-            compact
-            options={[
-              { value: 'single', label: 'Single bets' },
-              { value: 'parlay', label: 'Parlay' },
-            ]}
-          />
           {featured.length > 0 && (
             <div>
               <p className="pb-1 text-sm text-muted">Ready-made parlays</p>
               <div className="flex flex-wrap gap-2">
                 {featured.map((p) => {
-                  const on = building && parlayLegs.length === p.keys.length && p.keys.every((key) => parlayLegs.some((leg) => leg.line.key === key));
+                  const on = slipPicks.length === p.keys.length && p.keys.every((key) => slipPicks.some((x) => x.line.key === key));
                   return (
                     <button
                       key={p.id}
@@ -384,11 +350,6 @@ export function Sportsbook({
                 })}
               </div>
             </div>
-          )}
-          {parlaying && (
-            <p className="text-sm text-muted">
-              Tap {PARLAY.minLegs} to {PARLAY.maxLegs} prices from different matchups.
-            </p>
           )}
         </div>
       )}
@@ -430,6 +391,12 @@ export function Sportsbook({
               Boost: once a week, up to ${state.settings.boost.maxStake ?? 25} on a single bet. Not for parlays or cash out.
             </li>
           )}
+          {state?.settings.freeParlay?.enabled && (
+            <li>
+              Free parlay: once a week, ${state.settings.freeParlay.stake} on the house for {state.settings.freeParlay.minLegs ?? 3} or more legs. A win
+              pays the profit. A loss costs nothing. No sell-back.
+            </li>
+          )}
           <li>Cash out: before betting closes, sell a game or weekly bet back for its worth less {Math.round((state?.settings.cashout?.margin ?? 0.2) * 100)}%, or {Math.round((state?.settings.cashout?.liveMargin ?? 0.25) * 100)}% once games start.</li>
           <li>Betting closes at the week’s first kickoff, or sooner if a score changes.</li>
           <li>No betting against your own team. In your own game, only your team to win. Futures on your own team are open, and you can back it to outscore any other team.</li>
@@ -441,9 +408,11 @@ export function Sportsbook({
         </ul>
       </details>
 
-      {showParlaySlip && state && posted && week !== null && (
-        <ParlaySlip
-          legs={parlayLegs}
+      {showSlip && state && posted && (
+        <Slip
+          picks={slipPicks}
+          asParlay={asParlay}
+          onAsParlay={setAsParlay}
           guest={looking}
           onSignIn={startSignIn}
           week={posted.week}
@@ -451,37 +420,17 @@ export function Sportsbook({
           teams={teams}
           teamList={teamList}
           state={state}
-          blocked={parlayLegs.map((leg) => blocked(leg.line)).find((reason) => reason !== null) ?? null}
+          blocked={blocked}
           act={act}
-          onRemove={(key) => setLegs(parlayLegs.filter((l) => l.line.key !== key).map((l) => ({ key: l.line.key, price: l.seenPrice, line: l.seenLine })))}
-          onAccept={() => setLegs(parlayLegs.map((l) => ({ key: l.line.key, price: l.line.price, line: l.line.line })))}
-          onClear={() => setLegs([])}
-          onPlaced={() => {
-            setLegs([]);
-            onToast('Parlay placed. It’s in My Bets.');
+          onRemove={(keys) => setPicks(keep().filter((p) => !keys.includes(p.key)))}
+          onAccept={() => setPicks(slipPicks.map((p) => ({ key: p.line.key, price: p.line.price, line: p.line.line })))}
+          onClear={() => {
+            setPicks([]);
+            setAsParlay(true);
           }}
-        />
-      )}
-
-      {slip && slipLine && state && posted && (
-        <BetSlip
-          key={slipLine.key}
-          line={slipLine}
-          seenPrice={slip.price}
-          seenLine={slip.line}
-          guest={looking}
-          onSignIn={startSignIn}
-          week={posted.week}
-          games={games}
-          teams={teams}
-          teamList={teamList}
-          state={state}
-          blocked={counter.blocked(slipLine)}
-          act={act}
-          onClose={() => setSlip(null)}
-          onPlaced={() => {
-            setSlip(null);
-            onToast('Bet placed. It’s in My Bets.');
+          onPlaced={(message) => {
+            setAsParlay(true);
+            onToast(message);
           }}
         />
       )}

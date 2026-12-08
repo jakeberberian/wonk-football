@@ -194,6 +194,11 @@ alter table public.book_bets
 -- A bet that used the weekly boost token, at the boosted price. It can't be sold back.
 alter table public.book_bets add column if not exists boosted boolean not null default false;
 
+-- A free parlay: the stake is the house's. A win pays the profit only, a loss costs nothing.
+alter table public.book_bets add column if not exists free boolean not null default false;
+create or replace function public.book_cost(b public.book_bets) returns numeric
+language sql immutable set search_path = public as $$ select case when b.free then 0 else b.stake end $$;
+
 -- A bet the bettor sold back to the book before the games. What it paid, what it
 -- was worth before the margin, and the margin taken, so any cash out can be audited.
 alter table public.book_bets
@@ -493,7 +498,8 @@ create or replace function public.book_ledger()
 returns table (bet public.book_bets, result text, paid numeric)
 language sql stable set search_path = public as $$
   select b, r.result,
-         case r.result when 'won' then book_return(b.stake, book_settle_price(b)) when 'void' then b.stake
+         case r.result when 'won' then book_return(b.stake, book_settle_price(b)) - case when b.free then b.stake else 0 end
+                       when 'void' then book_cost(b)
                        when 'cashed' then b.cashed_out else 0 end
   from book_bets b cross join lateral (select book_result(b) as result) r;
 $$;
@@ -504,7 +510,7 @@ language sql stable set search_path = public as $$
     'id', b.id, 'teamId', b.team_id, 'week', b.week, 'market', b.market, 'gameId', b.game_id,
     'pick', b.pick, 'line', b.line, 'price', b.price, 'stake', b.stake, 'placedAt', b.placed_at,
     'result', result, 'paid', paid, 'returns', public.book_return(b.stake, b.price),
-    'cashedAt', b.cashed_at, 'boosted', b.boosted,
+    'cashedAt', b.cashed_at, 'boosted', b.boosted, 'free', b.free,
     'legs', (
       select jsonb_agg(e.leg || jsonb_build_object('result', public.book_game_result(
                e.leg ->> 'gameId', e.leg ->> 'market', e.leg ->> 'pick', (e.leg ->> 'line')::numeric))
@@ -1189,12 +1195,13 @@ select
   round((l.bet).stake * (l.bet).decimal_price, 2) as returns,
   l.result,
   case when l.result <> 'open' then l.paid end as paid,
-  case when l.result <> 'open' then l.paid - (l.bet).stake end as net,
+  case when l.result <> 'open' then l.paid - public.book_cost(l.bet) end as net,
   (l.bet).voided,
   (l.bet).cashed_out,
   (l.bet).cashed_at,
   (l.bet).cashout_value,
-  (l.bet).cashout_margin
+  (l.bet).cashout_margin,
+  (l.bet).free
 from book_ledger() l
 join teams t on t.id = (l.bet).team_id
 left join games ga on ga.id = (l.bet).game_id
@@ -1305,7 +1312,7 @@ begin
           'total', x.total, 'open', x.open, 'won', x.won, 'lost', x.lost, 'cashed', x.cashed, 'placed', x.placed) order by x.total desc, t.id)
         from teams t cross join lateral (
           select (settings ->> 'bankroll')::numeric
-                   + coalesce(sum(l.paid - (l.bet).stake) filter (where l.result <> 'open'), 0) as total,
+                   + coalesce(sum(l.paid - public.book_cost(l.bet)) filter (where l.result <> 'open'), 0) as total,
                  count(*) filter (where l.result = 'open') as open,
                  count(*) filter (where l.result = 'won') as won,
                  count(*) filter (where l.result = 'lost') as lost,
@@ -1320,7 +1327,7 @@ begin
         'teamId', me,
         'commissioner', me = commissioner,
         'available', (settings ->> 'bankroll')::numeric
-          + (select coalesce(sum(l.paid - (l.bet).stake), 0) from book_ledger() l where (l.bet).team_id = me),
+          + (select coalesce(sum(l.paid - public.book_cost(l.bet)), 0) from book_ledger() l where (l.bet).team_id = me),
         'bets', (select coalesce(jsonb_agg(book_bet_json(l.bet, l.result, l.paid)
                    || case when l.result = 'open'
                            then jsonb_build_object('cashout', book_cashout_offer(l.bet, live, settings, board.week))
@@ -1557,6 +1564,28 @@ begin
     return jsonb_build_object('ok', true, 'boost', (select value -> 'boost' from league_info where key = 'book'));
   end if;
 
+  -- The commissioner turns the free parlay on or off: one a week, a fixed stake the house pays,
+  -- a win pays the profit only, and at least minLegs legs.
+  if action = 'freeset' then
+    if me is distinct from commissioner then
+      return jsonb_build_object('error', 'Only the commissioner can set the free parlay.');
+    end if;
+    if (payload ->> 'stake') is null or (payload ->> 'stake')::numeric not between 1 and 250
+       or (payload ->> 'stake')::numeric <> trunc((payload ->> 'stake')::numeric) then
+      return jsonb_build_object('error', 'The free parlay is a whole amount from $1 to $250.');
+    end if;
+    if (payload ->> 'minLegs') is null or (payload ->> 'minLegs')::numeric not between 2 and 5
+       or (payload ->> 'minLegs')::numeric <> trunc((payload ->> 'minLegs')::numeric) then
+      return jsonb_build_object('error', 'A free parlay needs 2 to 5 legs.');
+    end if;
+    update league_info
+      set value = jsonb_set(value, '{freeParlay}', jsonb_build_object(
+        'enabled', coalesce((payload ->> 'enabled')::boolean, false),
+        'stake', (payload ->> 'stake')::numeric, 'minLegs', (payload ->> 'minLegs')::numeric), true)
+      where key = 'book';
+    return jsonb_build_object('ok', true, 'freeParlay', (select value -> 'freeParlay' from league_info where key = 'book'));
+  end if;
+
   -- The commissioner takes a line down, or keeps it up past the automatic rules.
   if action = 'riskset' then
     if me is distinct from commissioner then
@@ -1633,16 +1662,30 @@ begin
       return jsonb_build_object('error', 'The lines have changed. Check the new price.');
     end if;
 
-    stake := (payload ->> 'stake')::numeric;
-    cap := (settings ->> 'maxParlayStake')::int;
-    if stake is null or stake <> trunc(stake) or stake < 1 or stake > cap then
-      return jsonb_build_object('error', format('Bet a whole amount from $1 to $%s.', cap));
-    end if;
-    -- One weekly limit covers every parlay, so it can't be split up.
-    select coalesce(sum(b.stake), 0) into already from book_bets b
-    where b.team_id = me and not b.voided and b.market = 'parlay' and b.week = board.week;
-    if already + stake > cap then
-      return jsonb_build_object('error', format('Parlays are limited to $%s a week. You have $%s left.', cap, greatest(cap - already, 0)));
+    if coalesce((payload ->> 'free')::boolean, false) then
+      -- The weekly free parlay: set by the commissioner, one a week, a fixed stake the house pays.
+      if coalesce((settings -> 'freeParlay' ->> 'enabled')::boolean, false) is not true then
+        return jsonb_build_object('error', 'There is no free parlay right now.');
+      end if;
+      if jsonb_array_length(payload -> 'legs') < coalesce((settings -> 'freeParlay' ->> 'minLegs')::int, 3) then
+        return jsonb_build_object('error', format('A free parlay needs at least %s legs.', coalesce((settings -> 'freeParlay' ->> 'minLegs')::int, 3)));
+      end if;
+      if exists (select 1 from book_bets b where b.team_id = me and b.week = board.week and b.free and not b.voided) then
+        return jsonb_build_object('error', 'You''ve used this week''s free parlay.');
+      end if;
+      stake := (settings -> 'freeParlay' ->> 'stake')::numeric;
+    else
+      stake := (payload ->> 'stake')::numeric;
+      cap := (settings ->> 'maxParlayStake')::int;
+      if stake is null or stake <> trunc(stake) or stake < 1 or stake > cap then
+        return jsonb_build_object('error', format('Bet a whole amount from $1 to $%s.', cap));
+      end if;
+      -- One weekly limit covers every parlay, so it can't be split up. A free parlay isn't part of it.
+      select coalesce(sum(public.book_cost(b)), 0) into already from book_bets b
+      where b.team_id = me and not b.voided and b.market = 'parlay' and b.week = board.week;
+      if already + stake > cap then
+        return jsonb_build_object('error', format('Parlays are limited to $%s a week. You have $%s left.', cap, greatest(cap - already, 0)));
+      end if;
     end if;
     -- Every parlay open could hit at once, so the book only carries so much of it.
     select coalesce(sum(public.book_return(b.stake, b.price) - b.stake), 0) into already from book_bets b
@@ -1652,16 +1695,16 @@ begin
            > coalesce((settings -> 'risk' ->> 'maxParlayLiability')::numeric, 10000) then
       return jsonb_build_object('error', 'Parlays are full right now. Try a smaller one, or a single bet.', 'suspended', true);
     end if;
-    select (settings ->> 'bankroll')::numeric + coalesce(sum(l.paid - (l.bet).stake), 0) into available
+    select (settings ->> 'bankroll')::numeric + coalesce(sum(l.paid - public.book_cost(l.bet)), 0) into available
       from book_ledger() l where (l.bet).team_id = me;
-    if stake > available then
+    if stake > available and not coalesce((payload ->> 'free')::boolean, false) then
       return jsonb_build_object('error', 'You don''t have enough Wonk Bucks for that.');
     end if;
 
-    insert into book_bets (team_id, board_id, week, market, game_id, pick, line, price, stake, legs, closes_at)
+    insert into book_bets (team_id, board_id, week, market, game_id, pick, line, price, stake, legs, closes_at, free)
     values (me, board.id, board.week, 'parlay', null,
             (select string_agg(e ->> 'key', ',' order by e ->> 'key') from jsonb_array_elements(taken) e),
-            null, total_price, stake::int, taken, cutoff);
+            null, total_price, stake::int, taken, cutoff, coalesce((payload ->> 'free')::boolean, false));
     return jsonb_build_object('ok', true);
   end if;
 
@@ -1772,7 +1815,7 @@ begin
       return jsonb_build_object('error', format('Only $%s more can go on this line right now.', (offer ->> 'room')::int),
                                 'room', (offer ->> 'room')::int);
     end if;
-    select (settings ->> 'bankroll')::numeric + coalesce(sum(l.paid - (l.bet).stake), 0) into available
+    select (settings ->> 'bankroll')::numeric + coalesce(sum(l.paid - public.book_cost(l.bet)), 0) into available
       from book_ledger() l where (l.bet).team_id = me;
     if stake > available then
       return jsonb_build_object('error', 'You don''t have enough Wonk Bucks for that.');
@@ -1886,7 +1929,8 @@ revoke execute on function
   public.book_risk_lines(jsonb, int), public.book_boost_price(int, numeric),
   public.book_risk_group(text, text, text, numeric),
   public.book_log_odds(bigint, text), public.book_log_board(), public.book_log_bet(),
-  public.book_store_model(bigint, jsonb), public.book_norm_cdf(numeric), public.book_post_with_model(int, int, numeric, jsonb, jsonb)
+  public.book_store_model(bigint, jsonb), public.book_norm_cdf(numeric), public.book_post_with_model(int, int, numeric, jsonb, jsonb),
+  public.book_cost(public.book_bets)
 from public, anon, authenticated;
 
 grant execute on function public.book_api(text, jsonb) to service_role;
@@ -1904,5 +1948,6 @@ grant execute on function
   public.book_risk_lines(jsonb, int), public.book_boost_price(int, numeric),
   public.book_risk_group(text, text, text, numeric),
   public.book_log_odds(bigint, text), public.book_log_board(), public.book_log_bet(),
-  public.book_store_model(bigint, jsonb), public.book_norm_cdf(numeric), public.book_post_with_model(int, int, numeric, jsonb, jsonb)
+  public.book_store_model(bigint, jsonb), public.book_norm_cdf(numeric), public.book_post_with_model(int, int, numeric, jsonb, jsonb),
+  public.book_cost(public.book_bets)
 to service_role;

@@ -20,6 +20,7 @@ import {
 import type { LeagueData, Side } from '../lib/types';
 import { AccountPanel, HeaderAccount } from './book/Account';
 import { InstallPrompt } from './InstallPrompt';
+import { NewVersion } from './NewVersion';
 import { TeamPrompt } from './TeamPrompt';
 import { Brackets } from './Brackets';
 import { League } from './League';
@@ -76,6 +77,8 @@ export function App({ data, showOdds = false }: { data: LeagueData; showOdds?: b
   const [guest, setGuest] = useState(false);
   const book = useBook(showOdds && (tab === 'odds' || accountOpen));
   const [picks, setPicks] = useState<Picks>({});
+  // Winners to carry onto the Sportsbook slip. The Sportsbook takes them when it opens and clears this.
+  const [betRequest, setBetRequest] = useState<Picks | null>(null);
   const [bracketPicks, setBracketPicks] = useState<BracketPicks>({});
   const [myTeamId, setMyTeamId] = useState<string | null>(null);
   const [toast, setToast] = useState<{ message: string; link?: string } | null>(null);
@@ -315,6 +318,12 @@ export function App({ data, showOdds = false }: { data: LeagueData; showOdds?: b
       return next;
     });
 
+  /** Takes a set of picked winners to the Sportsbook, where they become a parlay on the slip. */
+  const betPicks = (winners: Picks) => {
+    setBetRequest({ ...winners });
+    go('odds');
+  };
+
   const fillFavorites = () =>
     setPicks((prev) => {
       const next = { ...prev };
@@ -360,7 +369,7 @@ export function App({ data, showOdds = false }: { data: LeagueData; showOdds?: b
       <header className="border-b border-line">
         <div className="mx-auto flex max-w-6xl items-center gap-3 px-3 py-3 sm:px-6">
           <div className="min-w-0 flex-1">
-            <h1 className="truncate text-base font-extrabold sm:text-lg">Wonk Football League</h1>
+            <h1 className="text-base font-extrabold leading-tight sm:truncate sm:text-lg">Wonk Football League</h1>
             <p className="truncate text-xs text-muted">2026 Playoff Machine · {data.updatedLabel}</p>
           </div>
           {nav(
@@ -436,6 +445,7 @@ export function App({ data, showOdds = false }: { data: LeagueData; showOdds?: b
             onPick={pick}
             onFillFavorites={fillFavorites}
             onClear={() => setPicks({})}
+            onBet={showOdds ? () => betPicks(picks) : undefined}
             standings={
               <Standings table={table} teams={teams} clinch={clinch} sim={scenarioSim} myTeamId={myTeamId} />
             }
@@ -457,6 +467,7 @@ export function App({ data, showOdds = false }: { data: LeagueData; showOdds?: b
             planRow={planRow}
             outlook={outlook}
             hasPicks={hasPicks}
+            onBet={showOdds ? betPicks : undefined}
             onTryScenario={(scenarioPicks) => {
               setPicks(scenarioPicks);
               setBracketPicks({});
@@ -517,6 +528,8 @@ export function App({ data, showOdds = false }: { data: LeagueData; showOdds?: b
             }}
             onChangeTeam={() => setAccountOpen(true)}
             onToast={showToast}
+            request={betRequest}
+            onRequestHandled={() => setBetRequest(null)}
           />
         )}
 
@@ -546,6 +559,7 @@ export function App({ data, showOdds = false }: { data: LeagueData; showOdds?: b
           `h-14 border-t-2 text-xs font-bold ${active ? 'border-accent text-accent' : 'border-transparent text-muted'}`,
       )}
 
+      <NewVersion />
       {teamRead && <InstallPrompt />}
 
       <div aria-live="polite" className="pointer-events-none fixed inset-x-0 top-3 z-50 flex justify-center px-3">

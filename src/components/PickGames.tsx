@@ -82,6 +82,7 @@ export function PickGames({
   onPick,
   onFillFavorites,
   onClear,
+  onBet,
   standings,
 }: {
   teams: TeamLookup;
@@ -94,6 +95,8 @@ export function PickGames({
   onPick: (gameId: string, side: Side | undefined) => void;
   onFillFavorites: () => void;
   onClear: () => void;
+  /** Put the picked winners on the Sportsbook slip. Only given when the Sportsbook is open to this person. */
+  onBet?: () => void;
   standings: ReactNode;
 }) {
   const open = games.filter((g) => g.status !== 'final');
@@ -128,6 +131,21 @@ export function PickGames({
               {open.length ? `${picked} of ${open.length} picked` : 'Regular season is final'}
             </span>
           </div>
+          {onBet && picked > 0 && (
+            <div className="mt-3 rounded-xl border border-accent/60 bg-accent-soft p-3" data-bet-picks>
+              <p className="text-sm">
+                Think you’re right? Back {picked === 1 ? 'that pick' : `all ${picked} picks`} at the Sportsbook’s prices.
+              </p>
+              <button
+                type="button"
+                onClick={onBet}
+                data-bet-picks-button
+                className="mt-2 min-h-11 w-full rounded-full bg-accent px-4 text-sm font-extrabold text-page"
+              >
+                {picked === 1 ? 'Bet this pick' : `Bet these ${picked} picks as a parlay`}
+              </button>
+            </div>
+          )}
         </Section>
 
         {weeks.map((week) => (

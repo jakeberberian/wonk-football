@@ -1489,3 +1489,40 @@ export const freeParlayOffer = (
   if ((bets ?? []).some((b) => b.free && b.week === week && b.result !== 'void')) return null;
   return { stake: f.stake, minLegs: f.minLegs ?? 3 };
 };
+
+
+/** Why a picked winner could not go on the slip. */
+export interface SkippedPick {
+  gameId: string;
+  /** The team that was picked to win. */
+  teamId: string;
+  why: string;
+}
+
+/**
+ * Turns picked winners (game id to side) into the moneyline legs that back them, in game order. A pick the board
+ * can't take is left out with the reason, so it can be told to the bettor instead of silently dropped.
+ */
+export function slipFromPicks(
+  lines: readonly BoardLine[],
+  games: readonly Game[],
+  picks: Readonly<Record<string, 'A' | 'B'>>,
+  blocked: (line: BoardLine) => string | null,
+): { keys: string[]; skipped: SkippedPick[] } {
+  const keys: string[] = [];
+  const skipped: SkippedPick[] = [];
+  for (const g of games) {
+    const side = picks[g.id];
+    if (!side) continue;
+    const teamId = side === 'A' ? g.teamAId : g.teamBId;
+    const line = lines.find((l) => l.market === 'moneyline' && l.gameId === g.id && l.pick === teamId);
+    if (!line) {
+      skipped.push({ gameId: g.id, teamId, why: 'There’s no price on that game.' });
+      continue;
+    }
+    const why = line.suspended ? (line.why ?? 'That line is down right now.') : blocked(line);
+    if (why) skipped.push({ gameId: g.id, teamId, why });
+    else keys.push(line.key);
+  }
+  return { keys, skipped };
+}

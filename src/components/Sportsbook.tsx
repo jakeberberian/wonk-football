@@ -1,11 +1,11 @@
 'use client';
 
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import type { useBook } from '../hooks/useBook';
-import { blockedReason, boardChanges, buildBoard, featuredParlays, postPayload, type BoardLine, type FeaturedParlay } from '../lib/book';
+import { blockedReason, boardChanges, buildBoard, featuredParlays, postPayload, slipFromPicks, type BoardLine, type FeaturedParlay } from '../lib/book';
 import { formatPrice, PARLAY, parlayPrice } from '../lib/odds';
 import type { GameModel, SimulationResult, TeamRecord } from '../lib/simulator';
-import type { Game, TeamInfo } from '../lib/types';
+import type { Game, Side, TeamInfo } from '../lib/types';
 import { needsLines, SignIn, Wallet, type Act } from './book/Account';
 import { BetManager } from './book/BetManager';
 import { BoostBanner, FreeParlayBanner, FuturesBoard, GameLinesBoard, PropsBoard } from './book/Markets';
@@ -34,6 +34,8 @@ export function Sportsbook({
   onSignedIn,
   onChangeTeam,
   onToast,
+  request,
+  onRequestHandled,
 }: {
   /** Every game of the season, finals included. */
   games: readonly Game[];
@@ -54,6 +56,9 @@ export function Sportsbook({
   onSignedIn: (teamId: string) => void;
   onChangeTeam: () => void;
   onToast: (message: string) => void;
+  /** Winners picked on another page, to put on the slip as a parlay. */
+  request?: Record<string, Side> | null;
+  onRequestHandled?: () => void;
 }) {
   const { state, status, act, signOut } = book;
   const [chosenView, setView] = useState<View>('games');
@@ -114,6 +119,38 @@ export function Sportsbook({
     }
     setPicks([...keep(), { key: line.key, price: line.price, line: line.line }]);
   };
+
+  // Picks sent over from the Picks or My Path page. They wait for the lines to load, then fill the slip with the
+  // moneyline on each winner and say what couldn't be added.
+  useEffect(() => {
+    if (!request || (!state && status !== 'unavailable')) return;
+    const name = (id: string) => teams[id]?.name ?? id;
+    if (!posted?.open) {
+      onToast(closed ? 'Betting is closed for this week.' : 'No prices are up yet, so there’s nothing to bet.');
+    } else {
+      const { keys, skipped } = slipFromPicks(posted.lines, weekGames, request, blocked);
+      const wanted = Object.keys(request).filter((id) => weekGames.some((g) => g.id === id)).length;
+      if (!keys.length) {
+        onToast(skipped.length ? `Couldn’t add those picks. ${name(skipped[0].teamId)}: ${skipped[0].why}` : 'None of those games are on this week’s board.');
+      } else {
+        setAsParlay(true);
+        setPicks(
+          keys.flatMap((key) => {
+            const line = posted.lines.find((l) => l.key === key);
+            return line ? [{ key, price: line.price, line: line.line }] : [];
+          }),
+        );
+        setView('games');
+        const left = skipped.length
+          ? ` Left out ${skipped.map((s) => `${name(s.teamId)} to win (${s.why.replace(/\.$/, '')})`).join(', ')}.`
+          : '';
+        onToast(`${keys.length} of ${wanted} picks added to your slip.${left}`);
+      }
+    }
+    onRequestHandled?.();
+    // The request is handled once. Later renders of the same one must do nothing.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [request, state, status, posted]);
 
   // Ready-made parlays: the same slip and the same checks, just filled in.
   const featured =
@@ -408,6 +445,8 @@ export function Sportsbook({
         </ul>
       </details>
 
+      {/* The slip floats over the page, so leave room under the last row to scroll it clear. */}
+      {showSlip && <div aria-hidden data-slip-room className="h-[50dvh] lg:hidden" />}
       {showSlip && state && posted && (
         <Slip
           picks={slipPicks}

@@ -39,6 +39,7 @@ export function MyPath({
   outlook,
   hasPicks,
   onTryScenario,
+  onBet,
   onCopyLink,
 }: {
   teamList: readonly TeamInfo[];
@@ -56,6 +57,8 @@ export function MyPath({
   outlook: TiebreakOutlook | null;
   hasPicks: boolean;
   onTryScenario: (picks: Picks) => void;
+  /** Back these winners at the Sportsbook. Only given when the Sportsbook is open to this person. */
+  onBet?: (picks: Picks) => void;
   /** Copies a link that opens this team's path. */
   onCopyLink: () => void;
 }) {
@@ -227,6 +230,16 @@ export function MyPath({
               >
                 See it in the standings
               </button>
+              {onBet && Object.keys(analysis.plan.picks).length > 0 && (
+                <button
+                  type="button"
+                  data-bet-path
+                  onClick={() => onBet(analysis.plan!.picks)}
+                  className="mt-2 min-h-11 w-full rounded-full border border-accent px-4 text-sm font-bold text-accent"
+                >
+                  Bet this path as a parlay
+                </button>
+              )}
             </>
           ) : (
             <p className="text-sm">There’s no combination of results left that gets you in.</p>
@@ -235,7 +248,7 @@ export function MyPath({
       )}
 
       {analysis.total > 1 && !c.playoffClinched && !c.eliminated && !seasonOver && (
-        <BracketList analysis={analysis} teams={teams} games={games} teamId={teamId} onTry={onTryScenario} />
+        <BracketList analysis={analysis} teams={teams} games={games} teamId={teamId} onTry={onTryScenario} onBet={onBet} />
       )}
 
       {analysis.plan && analysis.mustHappen.length > 0 && !c.playoffClinched && !c.eliminated && (

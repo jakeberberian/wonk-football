@@ -2,8 +2,11 @@
 
 import { useEffect, useState } from 'react';
 
-const KEY = 'wonk-install-dismissed';
-const QUIET_DAYS = 14;
+/** How many separate visits have been counted on this device, and the visits it is shown on. */
+const VISITS_KEY = 'wonk-install-visits';
+const COUNTED_KEY = 'wonk-install-counted';
+const CLOSED_KEY = 'wonk-install-closed';
+export const SHOWN_VISITS = 3;
 
 interface InstallEvent extends Event {
   prompt: () => Promise<void>;
@@ -28,7 +31,21 @@ function ShareIcon() {
   );
 }
 
-/** On a phone, a one-time nudge to put the site on the Home Screen. */
+/**
+ * Counts this visit once per browser session and says whether it is still one of the first few.
+ * Closing the card only hides it for the rest of the visit. After the third visit it stays away.
+ */
+export function countVisit(storage: Pick<Storage, 'getItem' | 'setItem'>, session: Pick<Storage, 'getItem' | 'setItem'>): boolean {
+  let visits = Number(storage.getItem(VISITS_KEY)) || 0;
+  if (!session.getItem(COUNTED_KEY)) {
+    visits += 1;
+    storage.setItem(VISITS_KEY, String(visits));
+    session.setItem(COUNTED_KEY, '1');
+  }
+  return visits <= SHOWN_VISITS;
+}
+
+/** On a phone, a nudge to put the site on the Home Screen on the first few visits. */
 export function InstallPrompt() {
   const [kind, setKind] = useState<Kind | null>(null);
   const [event, setEvent] = useState<InstallEvent | null>(null);
@@ -40,8 +57,8 @@ export function InstallPrompt() {
       (window.navigator as Navigator & { standalone?: boolean }).standalone === true;
     if (!phone || installed) return;
     try {
-      const last = Number(window.localStorage.getItem(KEY));
-      if (last && Date.now() - last < QUIET_DAYS * 24 * 60 * 60 * 1000) return;
+      if (!countVisit(window.localStorage, window.sessionStorage)) return;
+      if (window.sessionStorage.getItem(CLOSED_KEY)) return;
     } catch {
       // Storage can be blocked. Show it anyway.
     }
@@ -57,10 +74,12 @@ export function InstallPrompt() {
     };
   }, []);
 
-  const dismiss = () => {
+  // Closing it only hides it for this visit. Installing it ends the nudges for good.
+  const dismiss = (installed = false) => {
     setKind(null);
     try {
-      window.localStorage.setItem(KEY, String(Date.now()));
+      window.sessionStorage.setItem(CLOSED_KEY, '1');
+      if (installed) window.localStorage.setItem(VISITS_KEY, String(SHOWN_VISITS + 1));
     } catch {
       // It may show again next visit, which is fine.
     }
@@ -81,7 +100,7 @@ export function InstallPrompt() {
           <p className="font-bold leading-tight">Keep Wonk on your Home Screen</p>
           <p className="text-sm text-muted">Opens like an app, with no browser bars.</p>
         </div>
-        <button type="button" aria-label="Close" onClick={dismiss} className="-m-2 min-h-10 min-w-10">
+        <button type="button" aria-label="Close" onClick={() => dismiss()} className="-m-2 min-h-10 min-w-10">
           ✕
         </button>
       </div>
@@ -110,14 +129,14 @@ export function InstallPrompt() {
             type="button"
             onClick={async () => {
               await event.prompt();
-              dismiss();
+              dismiss(true);
             }}
             className="min-h-11 flex-1 rounded-lg bg-accent text-sm font-extrabold text-page"
           >
             Install
           </button>
         )}
-        <button type="button" onClick={dismiss} className="min-h-11 flex-1 rounded-lg bg-raised text-sm font-semibold">
+        <button type="button" onClick={() => dismiss()} className="min-h-11 flex-1 rounded-lg bg-raised text-sm font-semibold">
           Not now
         </button>
       </div>

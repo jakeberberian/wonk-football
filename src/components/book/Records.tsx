@@ -117,7 +117,11 @@ function Slip({
       data-bet={bet.id}
       data-won={won ? '' : undefined}
     >
-      {who && <p className="text-xs font-bold text-accent">{who}</p>}
+      {who && (
+        <p className="text-xs font-bold text-accent" data-bettor>
+          Bet by {who}
+        </p>
+      )}
       <div className="flex items-start justify-between gap-2">
         <p className="min-w-0 text-base font-bold leading-snug">{title}</p>
         <ResultPill result={bet.result} />
@@ -144,7 +148,7 @@ function Slip({
       )}
       <div className="mt-2 flex items-end justify-between gap-3 tabular-nums" data-stakes>
         <p>
-          <span className="block text-xs text-muted">{bet.free ? 'Free bet' : 'You bet'}</span>
+          <span className="block text-xs text-muted">{bet.free ? 'Free bet' : who ? 'Staked' : 'You bet'}</span>
           <span className="text-xl font-extrabold leading-none" data-stake>
             {bucks(bet.stake)}
           </span>{' '}
@@ -152,7 +156,7 @@ function Slip({
         </p>
         <p className="text-right">
           <span className="block text-xs text-muted">
-            {open ? (bet.free ? 'Wins' : 'Returns if it wins') : won ? 'Paid' : bet.result === 'void' ? 'Refunded' : bet.result === 'cashed' ? 'Cashed out' : 'Lost'}
+            {open ? (bet.free ? 'Wins' : who ? 'Would return' : 'Returns if it wins') : won ? 'Paid' : bet.result === 'void' ? 'Refunded' : bet.result === 'cashed' ? 'Cashed out' : 'Net'}
           </span>
           <span
             className={`text-xl font-extrabold leading-none ${won ? 'text-in' : bet.result === 'lost' ? 'text-bad' : ''}`}

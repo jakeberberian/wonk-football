@@ -403,9 +403,11 @@ function Questions({
                 : [sides]
               ).map((row) => (
                 <div key={row[0].key} className="grid grid-cols-2 gap-2" data-number={laddered ? row[0].line : undefined}>
-                  {row
-                    .sort((x, y) => Number(x.pick.startsWith('under')) - Number(y.pick.startsWith('under')))
-                    .map((line) => (
+                  {/* Yes and Over always take the left column and No and Under the right, so a side that
+                      isn't sold leaves a gap instead of sliding the other button across. */}
+                  {([0, 1] as const).map((slot) => {
+                    const line = row.find((l) => (l.pick === 'no' || l.pick.startsWith('under') ? 1 : 0) === slot);
+                    return line ? (
                       <PriceButton
                         key={line.key}
                         line={line}
@@ -413,7 +415,10 @@ function Questions({
                         counter={counter}
                         describe={title}
                       />
-                    ))}
+                    ) : (
+                      <span key={slot} aria-hidden data-empty-slot className="rounded-lg border border-dashed border-line/60" />
+                    );
+                  })}
                 </div>
               ))}
             </div>
@@ -572,6 +577,14 @@ const CHIPS: Record<Future, { chip: string; title: string }> = {
   biggest_mover: { chip: 'Biggest mover', title: 'Biggest mover, regular season to final finish' },
 };
 
+/** The futures, gathered into a few groups. A market the book doesn't offer drops out of its group. */
+const FUTURE_GROUPS: ReadonlyArray<{ id: string; label: string; markets: readonly Future[] }> = [
+  { id: 'title', label: 'Title', markets: ['champion', 'matchup', 'final', 'consolation', 'mile'] },
+  { id: 'playoffs', label: 'Playoffs', markets: ['playoffs', 'bye', 'top_seed'] },
+  { id: 'season', label: 'Season', markets: ['season_wins', 'season_rank', 'season_finish', 'record_leader', 'points_leader', 'biggest_mover'] },
+  { id: 'specials', label: 'Specials', markets: ['specials'] },
+];
+
 /** How each season-long market is graded. A bet on a team that never reaches the event loses: nothing is voided. */
 const RULES: Record<Future, string> = {
   champion: 'Wins if the team wins the title game.',
@@ -692,23 +705,44 @@ export function FuturesBoard({
   // Specials sit second, right after the champion.
   const offered: Future[] = hasSpecials ? [...teamMarkets.slice(0, 1), 'specials', ...teamMarkets.slice(1)] : teamMarkets;
   const market = offered.includes(chosen) ? chosen : (offered[0] ?? 'champion');
+  const groups = FUTURE_GROUPS.map((g) => ({ ...g, markets: g.markets.filter((m) => offered.includes(m)) })).filter(
+    (g) => g.markets.length > 0,
+  );
+  const group = groups.find((g) => g.markets.includes(market)) ?? groups[0];
   return (
     <div className="space-y-4">
-      <div role="group" aria-label="Futures market" className="flex flex-wrap gap-2">
-        {offered.map((m) => (
+      {/* Fourteen chips in one row was a wall. Four groups on top, and the markets inside the open group below. */}
+      <div role="group" aria-label="Futures group" className="grid gap-1 rounded-lg bg-raised p-1" style={{ gridTemplateColumns: `repeat(${groups.length}, minmax(0, 1fr))` }} data-future-groups>
+        {groups.map((g) => (
           <button
-            key={m}
+            key={g.id}
             type="button"
-            aria-pressed={m === market}
-            onClick={() => setChosen(m)}
-            className={`min-h-9 rounded-full px-3.5 text-sm font-semibold ${
-              m === market ? 'bg-accent text-page' : 'bg-raised text-ink'
-            }`}
+            data-future-group={g.id}
+            aria-pressed={g.id === group.id}
+            onClick={() => setChosen(g.markets[0])}
+            className={`min-h-9 rounded-md text-sm font-semibold ${g.id === group.id ? 'bg-accent text-page' : 'text-ink'}`}
           >
-            {CHIPS[m].chip}
+            {g.label}
           </button>
         ))}
       </div>
+      {group.markets.length > 1 && (
+        <div role="group" aria-label="Futures market" className="flex flex-wrap gap-2">
+          {group.markets.map((m) => (
+            <button
+              key={m}
+              type="button"
+              aria-pressed={m === market}
+              onClick={() => setChosen(m)}
+              className={`min-h-9 rounded-full px-3.5 text-sm font-semibold ${
+                m === market ? 'bg-accent text-page' : 'bg-raised text-ink'
+              }`}
+            >
+              {CHIPS[m].chip}
+            </button>
+          ))}
+        </div>
+      )}
       {market === 'specials' ? (
         <Section>
           <Heading title={CHIPS.specials.title} hint={`$${cap} max on each question. ${RULES.specials} ${FUTURES_RULES}`} />

@@ -19,12 +19,14 @@ export function BracketList({
   games,
   teamId,
   onTry,
+  onBet,
 }: {
   analysis: PathAnalysis;
   teams: TeamLookup;
   games: readonly Game[];
   teamId: string;
   onTry: (picks: Picks) => void;
+  onBet?: (picks: Picks) => void;
 }) {
   const [filter, setFilter] = useState<Filter>('all');
   const [shown, setShown] = useState(PAGE);
@@ -161,6 +163,16 @@ export function BracketList({
                       >
                         Try it on the Picks page
                       </button>
+                      {onBet && (
+                        <button
+                          type="button"
+                          data-bet-outcome
+                          onClick={() => onBet(picksFor(b))}
+                          className="mt-2 min-h-11 w-full rounded-full border border-accent px-4 text-sm font-bold text-accent"
+                        >
+                          Bet this outcome as a parlay
+                        </button>
+                      )}
                     </div>
                   )}
                 </li>

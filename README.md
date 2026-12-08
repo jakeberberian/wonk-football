@@ -27,7 +27,7 @@ Edit rows in the Supabase Table Editor.
 | --- | --- | --- |
 | During a week | `games` | `status` = `live`, `score_a`, `score_b`, `done_a`, `done_b` |
 | Week is over | `games` | `status` = `final` and the final scores |
-| Each update | `league_info` | `updated_label`, for example `"Week 13, Friday"` (keep the quotes) |
+| Each update | `league_info` | `updated_label`, for example `"Through Week 13"` (keep the quotes) |
 | After a trade | `trades` | Add a row, then rerun the trade grades |
 
 `done_a` and `done_b` are how many of each side's 10 starters have finished

@@ -42,7 +42,7 @@ function schedule(): Game[] {
   const games: Game[] = [];
   for (let week = 1; week <= 14; week++) {
     pairings(week).forEach(([a, b], k) => {
-      const played = week <= 12;
+      const played = week <= 13;
       games.push({
         id: `w${String(week).padStart(2, '0')}-${k + 1}`,
         week,
@@ -58,7 +58,7 @@ function schedule(): Game[] {
 }
 
 export const SAMPLE_LEAGUE: LeagueData = {
-  updatedLabel: 'Through Week 12',
+  updatedLabel: 'Through Week 13',
   teams,
   games: schedule(),
   trades: [

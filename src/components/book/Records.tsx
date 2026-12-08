@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { describeBet, type Bet, type BookState, type LeaderRow } from '../../lib/book';
 import type { Reply } from '../../hooks/useBook';
 import { formatPrice } from '../../lib/odds';
@@ -180,7 +180,7 @@ const readSeen = (): string[] => {
 const CONFETTI = ['var(--color-in)', 'var(--color-accent)', 'var(--color-bye)', 'var(--color-in)', 'var(--color-accent)'];
 
 /** A one-time pop for bets that have won since you last looked. */
-function WinBanner({ wins }: { wins: readonly Bet[] }) {
+function WinBanner({ wins, onOpen }: { wins: readonly Bet[]; onOpen: () => void }) {
   const [fresh, setFresh] = useState<readonly Bet[]>([]);
   useEffect(() => {
     const seen = new Set(readSeen());
@@ -210,10 +210,15 @@ function WinBanner({ wins }: { wins: readonly Bet[] }) {
           />
         ))}
       </div>
-      <p className="text-sm font-bold text-in">{fresh.length === 1 ? 'You cashed a ticket' : `${fresh.length} tickets came in`}</p>
-      <p className="text-3xl font-extrabold tabular-nums text-in" data-win-total>
-        +{bucks(Math.round(profit * 100) / 100)}
-      </p>
+      <button type="button" data-win-open onClick={onOpen} className="relative block w-full min-h-11 text-left">
+        <span className="block text-sm font-bold text-in">
+          {fresh.length === 1 ? 'You cashed a ticket' : `${fresh.length} tickets came in`}
+        </span>
+        <span className="block text-3xl font-extrabold tabular-nums text-in" data-win-total>
+          +{bucks(Math.round(profit * 100) / 100)}
+        </span>
+        <span className="block text-xs font-semibold text-in underline">See your wins</span>
+      </button>
       <button
         type="button"
         data-win-dismiss
@@ -239,6 +244,7 @@ export function MyBets({
 }) {
   const me = state.me;
   const [filter, setFilter] = useState<'all' | 'open' | 'won' | 'lost'>('all');
+  const list = useRef<HTMLDivElement>(null);
   if (!me) return <p className="text-sm">Sign in above to see your bets.</p>;
   const open = me.bets.filter((b) => b.result === 'open');
   const settled = me.bets.filter((b) => b.result !== 'open');
@@ -250,7 +256,13 @@ export function MyBets({
   const shown = filter === 'open' ? [] : filter === 'won' ? wins : filter === 'lost' ? losses : settled;
   return (
     <div className="space-y-6">
-      <WinBanner wins={wins} />
+      <WinBanner
+        wins={wins}
+        onOpen={() => {
+          setFilter('won');
+          window.setTimeout(() => list.current?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 0);
+        }}
+      />
       <dl className="grid grid-cols-2 gap-3">
         <div className="rounded-xl bg-card p-3">
           <dt className="text-xs text-muted">Riding on open bets</dt>
@@ -321,6 +333,7 @@ export function MyBets({
       )}
       {shown.length > 0 && (
         <Section>
+          <div ref={list} className="scroll-mt-16" />
           <Heading title={filter === 'won' ? 'Won' : filter === 'lost' ? 'Lost' : 'Settled'} />
           <ul className="space-y-2">
             {shown.map((b) => (

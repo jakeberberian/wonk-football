@@ -2,8 +2,8 @@
 
 import { useMemo, useState } from 'react';
 import type { useBook } from '../hooks/useBook';
-import { blockedReason, boardChanges, buildBoard, postPayload, type BoardLine } from '../lib/book';
-import { PARLAY } from '../lib/odds';
+import { blockedReason, boardChanges, buildBoard, featuredParlays, postPayload, type BoardLine, type FeaturedParlay } from '../lib/book';
+import { formatPrice, PARLAY, parlayPrice } from '../lib/odds';
 import type { GameModel, SimulationResult, TeamRecord } from '../lib/simulator';
 import type { Game, TeamInfo } from '../lib/types';
 import { needsLines, SignIn, Wallet, type Act } from './book/Account';
@@ -126,6 +126,26 @@ export function Sportsbook({
       return;
     }
     setLegs([...others, { key: line.key, price: line.price, line: line.line }]);
+  };
+
+  // Ready-made parlays: the same slip and the same checks, just filled in.
+  const featured =
+    view === 'games' && posted?.open
+      ? featuredParlays(posted.lines, blocked).flatMap((p) => {
+          const price = parlayPrice(p.keys.map((key) => posted.lines.find((l) => l.key === key)?.price ?? 0));
+          return price === null ? [] : [{ ...p, price }];
+        })
+      : [];
+  const pickFeatured = (parlay: FeaturedParlay) => {
+    if (!posted) return;
+    setSlip(null);
+    setParlaying(true);
+    setLegs(
+      parlay.keys.flatMap((key) => {
+        const line = posted.lines.find((l) => l.key === key);
+        return line ? [{ key, price: line.price, line: line.line }] : [];
+      }),
+    );
   };
 
   const counter: Counter = {
@@ -343,6 +363,28 @@ export function Sportsbook({
               { value: 'parlay', label: 'Parlay' },
             ]}
           />
+          {featured.length > 0 && (
+            <div>
+              <p className="pb-1 text-sm text-muted">Ready-made parlays</p>
+              <div className="flex flex-wrap gap-2">
+                {featured.map((p) => {
+                  const on = building && parlayLegs.length === p.keys.length && p.keys.every((key) => parlayLegs.some((leg) => leg.line.key === key));
+                  return (
+                    <button
+                      key={p.id}
+                      type="button"
+                      data-featured={p.id}
+                      aria-pressed={on}
+                      onClick={() => pickFeatured(p)}
+                      className={`min-h-10 rounded-full px-3 text-sm font-semibold ${on ? 'bg-accent text-page' : 'bg-raised text-ink'}`}
+                    >
+                      {p.title} <span className="tabular-nums">{formatPrice(p.price)}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
           {parlaying && (
             <p className="text-sm text-muted">
               Tap {PARLAY.minLegs} to {PARLAY.maxLegs} prices from different matchups.
@@ -388,7 +430,7 @@ export function Sportsbook({
               Boost: once a week, up to ${state.settings.boost.maxStake ?? 25} on a single bet. Not for parlays or cash out.
             </li>
           )}
-          <li>Cash out: before betting closes, sell a game or weekly bet back for its worth less 20%.</li>
+          <li>Cash out: before betting closes, sell a game or weekly bet back for its worth less {Math.round((state?.settings.cashout?.margin ?? 0.2) * 100)}%.</li>
           <li>Betting closes at the week’s first kickoff, or sooner if a score changes.</li>
           <li>No betting against your own team. In your own game, only your team to win. Futures on your own team are open, and you can back it to outscore any other team.</li>
           <li>Other people see your bets once the week closes.</li>

@@ -16,6 +16,7 @@ import {
   halfPoint,
   MAX_IMPLIED,
   MAX_PROP_IMPLIED,
+  PARLAY,
   propImplied,
   scorerImplied,
 } from './odds';
@@ -839,7 +840,8 @@ export function buildBoard(
     for (const id of teams) {
       lines.push(makeLine('best_loser', null, id, scorerImplied('best_loser', outlook.loser[id], teams.length), null, undefined, outlook.loser[id]));
     }
-    lines.push(...headToHead(upcoming, models));
+    // Head to head is no longer offered: 132 lines a week and no one bet on them. headToHead() stays for
+    // bets already placed and for grading.
     lines.push(...yesOnly('two_hundred', Math.max(outlook.bigScore, 1 - (1 - perScore) ** teams.length)));
     if (past.count) {
       lines.push(...yesOnly('week_high', Math.max(outlook.newHigh, recordChance(past.count, teams.length)), past.high));
@@ -1104,6 +1106,44 @@ export const parlayRoom = (bets: readonly Bet[], week: number, settings: BookSet
         .filter((b) => b.market === 'parlay' && b.week === week && b.result !== 'void')
         .reduce((sum, b) => sum + b.stake, 0),
   );
+
+/** A ready-made parlay: the line keys to put on the slip in one tap. */
+export interface FeaturedParlay {
+  id: string;
+  title: string;
+  keys: string[];
+}
+
+/**
+ * Parlays built from the posted game lines, one leg per matchup and never more than the parlay limit:
+ * the underdogs to win, the underdogs to cover, the favourites to win, the overs and the unders.
+ * Lines this person can't take (their own game) and lines the book has taken down are left out, and
+ * a parlay with fewer than the minimum legs isn't offered. Pick'em games have no underdog or favourite.
+ */
+export function featuredParlays(
+  lines: readonly BoardLine[],
+  blocked: (line: BoardLine) => string | null = () => null,
+): FeaturedParlay[] {
+  const open = lines.filter((l) => l.gameId !== null && !l.suspended && blocked(l) === null);
+  const of = (market: Market, keep: (l: BoardLine) => boolean) => open.filter((l) => l.market === market && keep(l));
+  /** At most one line per matchup, the best by `rank`, then the best few across matchups. */
+  const build = (id: string, noun: string, candidates: BoardLine[], rank: (l: BoardLine) => number): FeaturedParlay | null => {
+    const best = new Map<string, BoardLine>();
+    for (const line of candidates) {
+      const seen = best.get(line.gameId as string);
+      if (!seen || rank(line) > rank(seen)) best.set(line.gameId as string, line);
+    }
+    const legs = [...best.values()].sort((a, b) => rank(b) - rank(a) || a.key.localeCompare(b.key)).slice(0, PARLAY.maxLegs);
+    return legs.length >= PARLAY.minLegs ? { id, title: `${legs.length} ${noun}`, keys: legs.map((l) => l.key) } : null;
+  };
+  return [
+    build('dogs', 'underdogs', of('moneyline', (l) => l.price > 0), (l) => l.price),
+    build('dogs-cover', 'underdogs cover', of('spread', (l) => (l.line ?? 0) > 0), (l) => l.line ?? 0),
+    build('favorites', 'favorites', of('moneyline', (l) => l.price <= -130), (l) => -l.price),
+    build('overs', 'overs', of('total', (l) => l.pick === 'over'), (l) => l.line ?? 0),
+    build('unders', 'unders', of('total', (l) => l.pick === 'under'), (l) => -(l.line ?? 0)),
+  ].filter((p): p is FeaturedParlay => p !== null);
+}
 
 /** What a winning bet returns, stake included, to the cent. */
 export function winReturn(stake: number, price: number): number {

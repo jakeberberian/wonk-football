@@ -334,11 +334,14 @@ export function MyBets({
 }
 
 export function Leaders({ state, games, teams }: { state: BookState; games: readonly Game[]; teams: TeamLookup }) {
-  const { bankroll } = state.settings;
-  // Only teams with at least one bet can win the prize, so they rank first.
+  const { bankroll, commissioner } = state.settings;
+  // Only teams with at least one bet can win the prize, so they rank first. The commissioner's results show
+  // in the list but take no place in the ranking.
   const placed = (r: LeaderRow) => r.placed ?? r.won + r.lost + r.open;
   const rows = [...state.leaderboard].sort((a, b) => Number(placed(b) > 0) - Number(placed(a) > 0) || b.total - a.total);
-  const eligible = rows.filter((r) => placed(r) > 0);
+  const eligible = rows.filter((r) => placed(r) > 0 && r.teamId !== commissioner);
+  // Everyone who hasn't bet ties for last, just below the last team that can win.
+  const lastPlace = eligible.length + 1;
   const weeks = [...new Set(state.revealed.map((b) => b.week))].sort((a, b) => b - a);
   return (
     <div className="space-y-6">
@@ -350,22 +353,24 @@ export function Leaders({ state, games, teams }: { state: BookState; games: read
         <ol>
           {rows.map((r) => {
             const qualifies = placed(r) > 0;
-            const rank = qualifies ? 1 + eligible.filter((o) => o.total > r.total).length : null;
+            const isCommissioner = r.teamId === commissioner;
+            const rank = qualifies && !isCommissioner ? 1 + eligible.filter((o) => o.total > r.total).length : null;
             const joined = state.claimed.includes(r.teamId);
             const record = `${r.won} won, ${r.lost} lost${r.cashed ? `, ${r.cashed} cashed out` : ''}${r.open ? `, ${r.open} open` : ''}`;
+            const label = qualifies ? (isCommissioner ? '–' : String(rank)) : `T${lastPlace}`;
             return (
               <li
                 key={r.teamId}
                 data-leader={r.teamId}
-                className={`grid grid-cols-[1.75rem_minmax(0,1fr)_auto] items-center gap-2 border-t border-line py-2 ${
+                className={`grid grid-cols-[2rem_minmax(0,1fr)_auto] items-center gap-2 border-t border-line py-2 ${
                   state.me?.teamId === r.teamId ? 'bg-accent-soft' : ''
-                }`}
+                } ${qualifies ? '' : 'opacity-50'}`}
               >
-                <span className="pl-1 text-sm font-bold tabular-nums">{rank ?? '–'}</span>
+                <span className="pl-1 text-sm font-bold tabular-nums">{label}</span>
                 <span className="min-w-0">
                   <span className="block truncate text-sm font-bold">{teams[r.teamId].name}</span>
                   <span className="block text-xs text-muted">
-                    {r.won + r.lost + r.open + (r.cashed ?? 0) ? record : joined ? 'No bets yet' : 'Not signed up'}{!qualifies && joined ? ' · bet to qualify' : ''}
+                    {r.won + r.lost + r.open + (r.cashed ?? 0) ? record : joined ? 'No bets yet' : 'Not signed up'}{!qualifies && joined ? ' · bet to qualify' : ''}{isCommissioner ? ' · commissioner' : ''}
                   </span>
                 </span>
                 <span

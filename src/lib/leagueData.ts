@@ -6,7 +6,7 @@
  */
 import { SAMPLE_LEAGUE } from '../data/sampleLeague';
 import { validateLeague } from './season';
-import type { Game, LeagueData, RosterOutlook, TeamInfo, Trade, TradeSide, TradedPlayer, TradeTake } from './types';
+import type { Game, LeagueData, LiveSide, LiveWeek, RosterOutlook, TeamInfo, Trade, TradeSide, TradedPlayer, TradeTake } from './types';
 
 /** How often the live site checks for new scores, in seconds. */
 export const REFRESH_SECONDS = 60;
@@ -46,6 +46,20 @@ export function isOutlook(value: unknown, teamIds: readonly string[]): value is 
       return isObject(t) && isNumber(t.roster) && isObject(t.weeks) && Object.values(t.weeks).every(isNumber);
     })
   );
+}
+
+function isLiveSide(value: unknown): value is LiveSide {
+  if (!isObject(value) || !isNumber(value.rem) || !isNumber(value.sd) || !isObject(value.left)) return false;
+  const left = value.left;
+  return [left.live, left.sun, left.mon].every((n) => isNumber(n) && n >= 0);
+}
+
+/** The live picture is optional. If any team's part is malformed, none of it is used. */
+export function parseLiveWeek(value: unknown, teamIds: readonly string[]): LiveWeek | undefined {
+  if (!isObject(value) || !isNumber(value.week) || !isText(value.asOf) || !isObject(value.teams)) return undefined;
+  const teams = value.teams;
+  if (!Object.keys(teams).every((id) => teamIds.includes(id) && isLiveSide(teams[id]))) return undefined;
+  return { week: value.week, asOf: value.asOf, teams: teams as Record<string, LiveSide> };
 }
 
 function isTradedPlayer(value: unknown): value is TradedPlayer {
@@ -122,6 +136,15 @@ export function parseLeague(value: unknown): LeagueData {
     if (!isText(copy.slot)) delete copy.slot;
     return copy;
   });
+  const live = parseLiveWeek(value.liveWeek, teams.map((t) => t.id));
+  // Only games that are under way use it. Once a game is final or hasn't started, it is ignored.
+  if (live) {
+    for (const g of cleaned) {
+      if (g.week !== live.week || g.status !== 'live') continue;
+      if (live.teams[g.teamAId]) g.liveA = live.teams[g.teamAId];
+      if (live.teams[g.teamBId]) g.liveB = live.teams[g.teamBId];
+    }
+  }
   const problems = validateLeague({ teams, games: cleaned });
   // A live game missing its starter count still renders, so it only warns.
   const fatal = problems.filter((p) => !p.includes('starters'));
@@ -138,6 +161,7 @@ export function parseLeague(value: unknown): LeagueData {
         })
       : trades,
     outlook: isOutlook(value.outlook, teams.map((t) => t.id)) ? value.outlook : undefined,
+    live: live && cleaned.some((g) => g.week === live.week && g.status === 'live') ? live : undefined,
     isSample: false,
   };
 }

@@ -7,7 +7,7 @@
  */
 import { officialSlotProb, playBracket, BRACKET_IDS, SLOTS, SLOT_WEEK, type OfficialSlots } from './bracketShape';
 import { BYE_SPOTS, PAYOUTS, PLAYOFF_SPOTS, STARTERS } from './rules';
-import type { BaselineTeam, Game, RosterOutlook, Side } from './types';
+import type { BaselineTeam, Game, LiveSide, RosterOutlook, Side } from './types';
 
 export const DEFAULT_ITERATIONS = 15_000;
 export const DEFAULT_SEED = 2026;
@@ -25,7 +25,8 @@ export interface ModelSettings {
 /**
  * The model uses actual scores only. Fantasy app projections are deliberately
  * left out: for future weeks they can count players who are on bye or not yet
- * swapped out of a lineup.
+ * swapped out of a lineup. The one exception is a game under way, where lineups
+ * are locked: there our own player-level projections say what is left (see `LiveSide`).
  *
  * 23 points comes from a walk-forward backtest on Weeks 4-12, where it gave
  * well calibrated score ranges. Weighting recent weeks more heavily changed the
@@ -197,8 +198,14 @@ export function projectTeam(
   status: Game['status'],
   settings: ModelSettings,
   week?: number,
+  live?: LiveSide,
 ): TeamProjection {
   if (status === 'final') return { score, muRem: 0, sigmaRem: 0, expectedFinal: score };
+  // A lineup we know the remaining players of beats a guess from the team's average.
+  if (status === 'live' && live) {
+    const rem = Math.max(0, live.rem);
+    return { score, muRem: rem, sigmaRem: Math.max(0, live.sd), expectedFinal: score + rem };
+  }
 
   const f = status === 'live' ? clamp((done ?? 0) / STARTERS, 0, 1) : 0;
   const banked = status === 'live' ? score : 0;
@@ -229,8 +236,8 @@ export function analyzeGame(
   strengthB: TeamStrength,
   settings: ModelSettings,
 ): GameModel {
-  const a = projectTeam(strengthA, g.scoreA, g.doneA, g.status, settings, g.week);
-  const b = projectTeam(strengthB, g.scoreB, g.doneB, g.status, settings, g.week);
+  const a = projectTeam(strengthA, g.scoreA, g.doneA, g.status, settings, g.week, g.liveA);
+  const b = projectTeam(strengthB, g.scoreB, g.doneB, g.status, settings, g.week, g.liveB);
   const mean = a.expectedFinal - b.expectedFinal;
   const sd = Math.hypot(a.sigmaRem, b.sigmaRem);
   const modelProbA = sd > 1e-9 ? normalCdf(mean / sd) : mean > 1e-9 ? 1 : mean < -1e-9 ? 0 : 0.5;

@@ -7,6 +7,27 @@ export interface TeamInfo {
 export type GameStatus = 'upcoming' | 'live' | 'final';
 export type Side = 'A' | 'B';
 
+/**
+ * What is left of one lineup in a game that has started, worked out outside the app from player-level
+ * projections, who has already played and who still has a game to go. Numbers only.
+ */
+export interface LiveSide {
+  /** Expected points still to come. */
+  rem: number;
+  /** Standard deviation of the points still to come. */
+  sd: number;
+  /** Starters not finished: on the field now, in the Sunday night game, in the Monday night game. */
+  left: { live: number; sun: number; mon: number };
+}
+
+/** The live picture for one week, kept in the league database next to the scores. */
+export interface LiveWeek {
+  week: number;
+  /** When the scores and lineups were read, e.g. "Sun Dec 13, 5:50 PM ET". */
+  asOf: string;
+  teams: Record<string, LiveSide>;
+}
+
 /** One head-to-head matchup, from any week. */
 export interface Game {
   id: string;
@@ -20,6 +41,9 @@ export interface Game {
   /** While live: how many of each side's starters have finished playing. */
   doneA?: number;
   doneB?: number;
+  /** While live: what is left of each lineup. Replaces the team-level guess when present. */
+  liveA?: LiveSide;
+  liveB?: LiveSide;
   /** Playoff weeks only: which bracket game this is, e.g. "playoff-q1". */
   slot?: string;
 }
@@ -91,6 +115,8 @@ export interface LeagueData {
   games: Game[];
   trades: Trade[];
   outlook?: RosterOutlook;
+  /** Remaining points in games that are under way. */
+  live?: LiveWeek;
   /** True when the app is showing the made-up demo league. */
   isSample: boolean;
 }

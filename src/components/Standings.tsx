@@ -35,7 +35,6 @@ export function Standings({
   clinch,
   sim,
   myTeamId,
-  note,
 }: {
   table: Table;
   teams: TeamLookup;
@@ -43,11 +42,9 @@ export function Standings({
   /** Odds for exactly the scenario shown, or null while they're being worked out. */
   sim: SimulationResult | null;
   myTeamId: string | null;
-  /** Replaces the usual line under the heading, e.g. when the live scoreboard set up the picks. */
-  note?: string;
 }) {
   const { mode, pickedCount } = table;
-  const usual =
+  const hint =
     pickedCount === 0
       ? mode === 'complete'
         ? 'Final regular season'
@@ -55,7 +52,6 @@ export function Standings({
       : mode === 'complete'
         ? 'Every game is picked. This is how it ends.'
         : `With your ${pickedCount} pick${pickedCount === 1 ? '' : 's'}`;
-  const hint = note ?? usual;
 
   return (
     <Section className="-mx-2">

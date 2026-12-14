@@ -83,7 +83,6 @@ export function PickGames({
   onFillFavorites,
   onClear,
   onBet,
-  live,
   standings,
 }: {
   teams: TeamLookup;
@@ -98,8 +97,6 @@ export function PickGames({
   onClear: () => void;
   /** Put the picked winners on the Sportsbook slip. Only given when the Sportsbook is open to this person. */
   onBet?: () => void;
-  /** The live scoreboard for a week that is under way. */
-  live?: ReactNode;
   standings: ReactNode;
 }) {
   const open = games.filter((g) => g.status !== 'final');
@@ -121,7 +118,6 @@ export function PickGames({
   return (
     <div className="grid items-start gap-8 lg:grid-cols-2">
       <div className="space-y-8">
-        {live}
         <Section>
           <Heading title="Pick the winners" hint="Tap the team you think wins. The standings update right away." />
           <div className="flex flex-wrap items-center gap-2">

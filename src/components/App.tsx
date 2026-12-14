@@ -20,7 +20,6 @@ import {
 import type { LeagueData, Side } from '../lib/types';
 import { AccountPanel, HeaderAccount } from './book/Account';
 import { InstallPrompt } from './InstallPrompt';
-import { LiveWeek, leader } from './LiveWeek';
 import { NewVersion } from './NewVersion';
 import { TeamPrompt } from './TeamPrompt';
 import { Brackets } from './Brackets';
@@ -78,8 +77,6 @@ export function App({ data, showOdds = false }: { data: LeagueData; showOdds?: b
   const [guest, setGuest] = useState(false);
   const book = useBook(showOdds && (tab === 'odds' || accountOpen));
   const [picks, setPicks] = useState<Picks>({});
-  // A named scenario the live scoreboard set up, and the picks it made, so the table can say what it shows.
-  const [preset, setPreset] = useState<{ label: string; key: string } | null>(null);
   // Winners to carry onto the Sportsbook slip. The Sportsbook takes them when it opens and clears this.
   const [betRequest, setBetRequest] = useState<Picks | null>(null);
   const [bracketPicks, setBracketPicks] = useState<BracketPicks>({});
@@ -327,32 +324,6 @@ export function App({ data, showOdds = false }: { data: LeagueData; showOdds?: b
     go('odds');
   };
 
-  const keyOf = (p: Picks) =>
-    season.open
-      .filter((g) => p[g.id] && g.status !== 'final')
-      .map((g) => `${g.id}:${p[g.id]}`)
-      .join(',');
-  const showScenario = (label: string, next: Picks) => {
-    setPicks(next);
-    setPreset({ label, key: keyOf(next) });
-    document.getElementById('standings')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
-  };
-  /** Picks that follow the scoreboard as it stands. A level game is left open. */
-  const showIfEndedNow = () => {
-    const next: Picks = {};
-    for (const g of realGames) {
-      const side = leader(g);
-      if (g.status === 'live' && side) next[g.id] = side;
-    }
-    showScenario('If every game ended right now', next);
-  };
-  /** Picks that follow the live win chances, replacing any picks already made. */
-  const showIfProjected = () => {
-    const next: Picks = {};
-    for (const g of realGames) if (g.status !== 'final') next[g.id] = models[g.id].modelProbA >= 0.5 ? 'A' : 'B';
-    showScenario('If the projections hold', next);
-  };
-
   const fillFavorites = () =>
     setPicks((prev) => {
       const next = { ...prev };
@@ -475,19 +446,6 @@ export function App({ data, showOdds = false }: { data: LeagueData; showOdds?: b
             onFillFavorites={fillFavorites}
             onClear={() => setPicks({})}
             onBet={showOdds ? () => betPicks(picks) : undefined}
-            live={
-              <LiveWeek
-                teams={teams}
-                games={realGames.filter((g) => g.status === 'live')}
-                models={models}
-                records={records}
-                live={data.live}
-                sim={realSim}
-                clinch={realClinch}
-                onShowNow={showIfEndedNow}
-                onShowProjected={showIfProjected}
-              />
-            }
             standings={
               <Standings
                 table={table}
@@ -495,7 +453,6 @@ export function App({ data, showOdds = false }: { data: LeagueData; showOdds?: b
                 clinch={clinch}
                 sim={scenarioSim}
                 myTeamId={myTeamId}
-                note={preset && preset.key === scenarioKey ? preset.label : data.live && !hasPicks ? 'Official, through the last final week. Odds move with the live games.' : undefined}
               />
             }
           />

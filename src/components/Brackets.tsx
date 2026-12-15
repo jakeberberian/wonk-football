@@ -6,6 +6,7 @@ import { SLOT_WEEK, type BracketId, type Slot, type SlotId } from '../lib/bracke
 import { formatOdds, formatPoints } from '../lib/format';
 import type { BracketWeek } from '../lib/viewState';
 import { PAYOUTS, PUNISHMENT } from '../lib/rules';
+import { OddsTable, RootingGuide } from './PlayoffTools';
 import { Heading, QuietButton, Section, Segmented, type TeamLookup } from './ui';
 
 const BRACKET_COPY: Record<BracketId, { titles: Record<Slot, string>; winner: string }> = {
@@ -156,6 +157,8 @@ export function Brackets({
   picks,
   onPick,
   onReset,
+  run,
+  onPlayOut,
 }: {
   bracket: BracketId;
   week: BracketWeek;
@@ -168,6 +171,10 @@ export function Brackets({
   picks: BracketPicks;
   onPick: (id: SlotId, teamId: string | undefined) => void;
   onReset: (bracket: BracketId) => void;
+  /** Runs this bracket with a different set of picks, without changing what is on screen. */
+  run: (bracket: BracketId, picks: BracketPicks) => BracketResult;
+  /** Fills every game still open: with the favorites, or by rolling the odds. */
+  onPlayOut: (bracket: BracketId, mode: 'favorites' | 'roll') => void;
 }) {
   const result = results[bracket];
   const copy = BRACKET_COPY[bracket];
@@ -202,7 +209,7 @@ export function Brackets({
   return (
     <div className="space-y-8">
       <Section>
-        <Heading title="Bracket" hint={`${seedNote} Tap a team to move them on.`} />
+        <Heading title="Playoffs" hint={`${seedNote} Tap a team to move them on.`} />
         <div className="flex flex-wrap items-center gap-2">
           <div className="w-full sm:w-72">
             <Segmented
@@ -215,8 +222,10 @@ export function Brackets({
               ]}
             />
           </div>
+          <QuietButton onClick={() => onPlayOut(bracket, 'favorites')}>Favorites</QuietButton>
+          <QuietButton onClick={() => onPlayOut(bracket, 'roll')}>Sim it</QuietButton>
           <QuietButton onClick={() => onReset(bracket)} disabled={!hasPicks}>
-            Reset bracket
+            Reset
           </QuietButton>
         </div>
 
@@ -306,42 +315,15 @@ export function Brackets({
         )}
       </Section>
 
-      <Section className="mx-auto max-w-2xl border-t border-line pt-6">
-        <Heading
-          title={bracket === 'playoff' ? 'Title odds for this bracket' : 'Consolation odds for this bracket'}
-          hint="Includes the winners you’ve tapped."
-        />
-        <table className="w-full table-fixed text-sm [&_tr>*:first-child]:pl-2 [&_tr>*:last-child]:pr-2">
-          <thead>
-            <tr className="border-b border-line text-left text-xs text-muted">
-              <th className="pb-1.5 font-medium">Team</th>
-              <th className="w-20 pb-1.5 text-right font-medium">{bracket === 'playoff' ? 'Wins it' : `Wins $${PAYOUTS[7]}`}</th>
-              <th className="w-20 pb-1.5 text-right font-medium">{bracket === 'playoff' ? 'Top 3' : 'The mile'}</th>
-            </tr>
-          </thead>
-          <tbody>
-            {[...result.teams]
-              .sort((x, y) => y.finish[0] - x.finish[0] || x.seed - y.seed)
-              .map((t) => (
-                <tr key={t.teamId} className={`border-t border-line ${t.teamId === myTeamId ? 'bg-accent-soft' : ''}`}>
-                  <td className="py-2 pr-2">
-                    <span className="mr-2 text-xs text-muted">{t.seed}</span>
-                    <span className="font-semibold">{teams[t.teamId].name}</span>
-                  </td>
-                  <td className="py-2 text-right font-bold tabular-nums">{chance(t.finish[0])}</td>
-                  <td className="py-2 text-right tabular-nums text-muted">
-                    {chance(bracket === 'playoff' ? t.finish[0] + t.finish[1] + t.finish[2] : t.finish[5])}
-                  </td>
-                </tr>
-              ))}
-          </tbody>
-        </table>
-      </Section>
+      <OddsTable bracket={bracket} result={result} teams={teams} myTeamId={myTeamId} />
+      <RootingGuide
+        bracket={bracket}
+        result={result}
+        run={(next) => run(bracket, next)}
+        picks={Object.fromEntries(Object.entries(picks).filter(([id]) => id.startsWith(`${bracket}-`)))}
+        teams={teams}
+        myTeamId={myTeamId}
+      />
     </div>
   );
-}
-
-/** Exact bracket math, so only a true 0 or 1 prints as certain. */
-function chance(p: number): string {
-  return formatOdds(p, p > 1 - 1e-9, p < 1e-9);
 }

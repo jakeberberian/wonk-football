@@ -4,7 +4,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useBook } from '../hooks/useBook';
 import { useSimulation } from '../hooks/useSimulation';
 import { buildOfficialSlots, computeBracket, type BracketPicks } from '../lib/bracket';
-import type { BracketId, SlotId } from '../lib/bracketShape';
+import { SLOTS, type BracketId, type SlotId } from '../lib/bracketShape';
+import { REGULAR_SEASON_WEEKS } from '../lib/rules';
 import { analyzePaths, computeStandings, modelGames, tiebreakOutlook } from '../lib/scenario';
 import { buildSeason } from '../lib/season';
 import { decodeScenario, encodeScenario, STATE_PARAM } from '../lib/shareState';
@@ -64,11 +65,16 @@ async function copyText(text: string): Promise<boolean> {
 }
 
 export function App({ data, showOdds = false }: { data: LeagueData; showOdds?: boolean }) {
-  const [view, setView] = useState<ViewState>(DEFAULT_VIEW);
+  // Once every regular-season game is final there is nothing left to pick or chase, so Picks and My Path
+  // give way to the playoffs.
+  const regularOver = data.games.filter((g) => g.week <= REGULAR_SEASON_WEEKS).every((g) => g.status === 'final');
+  const firstTab: TabId = regularOver ? 'bracket' : 'picks';
+  const [view, setView] = useState<ViewState>({ ...DEFAULT_VIEW, tab: firstTab });
   /** The address is only rewritten once it has been read. */
   const [addressRead, setAddressRead] = useState(false);
-  const tab = view.tab;
-  const tabs = TABS.filter((t) => t.id !== 'odds' || showOdds);
+  const tab: TabId = regularOver && (view.tab === 'picks' || view.tab === 'path') ? 'bracket' : view.tab;
+  const tabs = TABS.filter((t) => (t.id !== 'odds' || showOdds) && !(regularOver && (t.id === 'picks' || t.id === 'path')))
+    .map((t) => (t.id === 'bracket' && regularOver ? { ...t, label: 'Playoffs' } : t));
   const show = (change: Partial<ViewState>) => setView((prev) => ({ ...prev, ...change }));
   const [accountOpen, setAccountOpen] = useState(false);
   const [teamRead, setTeamRead] = useState(false);
@@ -153,6 +159,39 @@ export function App({ data, showOdds = false }: { data: LeagueData; showOdds?: b
     };
   }, [table, strengths, official, bracketPicks]);
 
+  /** One bracket worked out with a different set of winners, leaving what is on screen alone. */
+  const runBracket = useCallback(
+    (bracket: BracketId, winners: BracketPicks) => {
+      const order = table.rows.map((r) => r.teamId);
+      return computeBracket(
+        bracket,
+        bracket === 'playoff' ? order.slice(0, 6) : order.slice(6, 12),
+        strengths,
+        settings,
+        official,
+        winners,
+      );
+    },
+    [table, strengths, official],
+  );
+
+  /** Fills every game still open in one bracket, either with the favorites or by rolling each game's odds. */
+  const playOut = (bracket: BracketId, mode: 'favorites' | 'roll') => {
+    const winners: BracketPicks = Object.fromEntries(
+      Object.entries(bracketPicks).filter(([id]) => !id.startsWith(`${bracket}-`)),
+    );
+    const own: BracketPicks = {};
+    for (const slot of SLOTS) {
+      const game = runBracket(bracket, own).games[slot];
+      if (game.winner || game.official?.isFinal) continue;
+      const [top, bottom] = [game.sides[0][0], game.sides[1][0]];
+      if (game.sides[0].length !== 1 || game.sides[1].length !== 1) continue;
+      const topWins = mode === 'favorites' ? top.winIfThere >= 0.5 : Math.random() < top.winIfThere;
+      own[`${bracket}-${slot}` as SlotId] = (topWins ? top : bottom).teamId;
+    }
+    setBracketPicks({ ...winners, ...own });
+  };
+
   // My Path shows the team in the link if there is one, otherwise yours.
   const pathTeamId = view.pathTeam ?? myTeamId;
   const analysis = useMemo(
@@ -175,7 +214,8 @@ export function App({ data, showOdds = false }: { data: LeagueData; showOdds?: b
   /** Reads the screen named after the # in the address. */
   const readAddress = (prev: ViewState): ViewState => {
     const next = parseHash(window.location.hash, prev, teamIds);
-    return next.tab === 'odds' && !showOdds ? { ...next, tab: 'picks' } : next;
+    if (next.tab === 'odds' && !showOdds) return { ...next, tab: firstTab };
+    return regularOver && (next.tab === 'picks' || next.tab === 'path') ? { ...next, tab: 'bracket' } : next;
   };
 
   // After mount: remembered team, shared picks and the screen in the address.
@@ -507,6 +547,8 @@ export function App({ data, showOdds = false }: { data: LeagueData; showOdds?: b
                 return next;
               })
             }
+            run={runBracket}
+            onPlayOut={playOut}
             onReset={(bracket: BracketId) =>
               setBracketPicks((prev) =>
                 Object.fromEntries(Object.entries(prev).filter(([id]) => !id.startsWith(`${bracket}-`))),

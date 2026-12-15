@@ -1,12 +1,15 @@
 'use client';
 
-import { Fragment } from 'react';
+import { Fragment, useMemo } from 'react';
 import type { BracketGame, BracketPicks, BracketResult, Contender } from '../lib/bracket';
-import { SLOT_WEEK, type BracketId, type Slot, type SlotId } from '../lib/bracketShape';
+import { SLOT_WEEK, SLOTS, type BracketId, type Slot, type SlotId } from '../lib/bracketShape';
 import { formatOdds, formatPoints } from '../lib/format';
+import { teamForms } from '../lib/scouting';
+import type { Game, TeamInfo } from '../lib/types';
 import type { BracketWeek } from '../lib/viewState';
 import { PAYOUTS, PUNISHMENT } from '../lib/rules';
 import { OddsTable, RootingGuide } from './PlayoffTools';
+import { Scouting } from './Scouting';
 import { Heading, QuietButton, Section, Segmented, type TeamLookup } from './ui';
 
 const BRACKET_COPY: Record<BracketId, { titles: Record<Slot, string>; winner: string }> = {
@@ -159,7 +162,14 @@ export function Brackets({
   onReset,
   run,
   onPlayOut,
+  section,
+  games,
+  teamList,
 }: {
+  /** Which part of the Playoffs tab to show. */
+  section: 'bracket' | 'odds';
+  games: readonly Game[];
+  teamList: readonly TeamInfo[];
   bracket: BracketId;
   week: BracketWeek;
   onBracket: (next: BracketId) => void;
@@ -206,28 +216,62 @@ export function Brackets({
     </>
   );
 
-  return (
-    <div className="space-y-8">
-      <Section>
-        <Heading title="Playoffs" hint={`${seedNote} Tap a team to move them on.`} />
-        <div className="flex flex-wrap items-center gap-2">
-          <div className="w-full sm:w-72">
-            <Segmented
-              label="Bracket"
-              value={bracket}
-              onChange={onBracket}
-              options={[
-                { value: 'playoff', label: 'Playoffs' },
-                { value: 'consolation', label: 'Consolation' },
-              ]}
-            />
-          </div>
+  const forms = useMemo(() => teamForms(teamList, games), [teamList, games]);
+  const scouted = SLOTS.flatMap((slot) => {
+    const sides = result.games[slot].sides;
+    return sides[0].length === 1 && sides[1].length === 1 ? [{ slot, a: sides[0][0], b: sides[1][0] }] : [];
+  });
+
+  const toggle = (withSim: boolean) => (
+    <div className="flex flex-wrap items-center gap-2">
+      <div className="w-full sm:w-72">
+        <Segmented
+          label="Bracket"
+          value={bracket}
+          onChange={onBracket}
+          options={[
+            { value: 'playoff', label: 'Playoffs' },
+            { value: 'consolation', label: 'Consolation' },
+          ]}
+        />
+      </div>
+      {withSim && (
+        <>
           <QuietButton onClick={() => onPlayOut(bracket, 'favorites')}>Favorites</QuietButton>
           <QuietButton onClick={() => onPlayOut(bracket, 'roll')}>Sim it</QuietButton>
           <QuietButton onClick={() => onReset(bracket)} disabled={!hasPicks}>
             Reset
           </QuietButton>
-        </div>
+        </>
+      )}
+    </div>
+  );
+
+  if (section === 'odds') {
+    return (
+      <div className="space-y-8">
+        {toggle(false)}
+        <OddsTable bracket={bracket} result={result} teams={teams} myTeamId={myTeamId} />
+        <RootingGuide
+          bracket={bracket}
+          result={result}
+          run={(next) => run(bracket, next)}
+          picks={Object.fromEntries(Object.entries(picks).filter(([id]) => id.startsWith(`${bracket}-`)))}
+          teams={teams}
+          myTeamId={myTeamId}
+        />
+      </div>
+    );
+  }
+
+  return (
+    <div className="space-y-8">
+      <Section>
+        <Heading
+          title="Live bracket"
+          hint={`${seedNote} Tap a team to pick a winner and see the odds change.`.trim()}
+        />
+        {toggle(true)}
 
         {/* Wide screens: the whole tree. */}
         <div className="mt-4 hidden overflow-x-auto p-px min-[900px]:block">
@@ -315,15 +359,24 @@ export function Brackets({
         )}
       </Section>
 
-      <OddsTable bracket={bracket} result={result} teams={teams} myTeamId={myTeamId} />
-      <RootingGuide
-        bracket={bracket}
-        result={result}
-        run={(next) => run(bracket, next)}
-        picks={Object.fromEntries(Object.entries(picks).filter(([id]) => id.startsWith(`${bracket}-`)))}
-        teams={teams}
-        myTeamId={myTeamId}
-      />
+      {scouted.length > 0 && (
+        <Section>
+          <Heading title="Matchup scouting" hint="Season stats for each game that is set. Tap one to open it." />
+          <div className="space-y-2">
+            {scouted.map(({ slot, a, b }) => (
+              <Scouting
+                key={slot}
+                title={`${copy.titles[slot].split(' · ')[0]} · Week ${SLOT_WEEK[slot]}`}
+                a={{ teamId: a.teamId, seed: a.seed }}
+                b={{ teamId: b.teamId, seed: b.seed }}
+                forms={forms}
+                games={games}
+                teams={teams}
+              />
+            ))}
+          </div>
+        </Section>
+      )}
     </div>
   );
 }

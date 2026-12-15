@@ -120,6 +120,7 @@ export function Challenge({
         }
       />
       <Rules />
+      {!state.locked && <Entrants state={state} teams={teams} />}
       {state.locked ? (
         <Standings
           state={state}
@@ -146,21 +147,26 @@ export function Challenge({
 
 function Rules() {
   return (
-    <ul className="mb-4 list-disc space-y-1 pl-5 text-sm text-muted">
-      <li>
-        Pick the winner of all 14 games, 7 in each bracket. The best score wins; you can get {BRACKET_POINTS * 2}{' '}
-        points.
-      </li>
-      <li>
-        Points per game: first round and 5th or 11th place {SLOT_POINTS.q1}, semifinals and 3rd or 9th place{' '}
-        {SLOT_POINTS.s1}, the finals {SLOT_POINTS.final}.
-      </li>
-      <li>A tie is settled by the closest guess at the championship game’s combined score.</li>
-      <li>
-        The winner picks their opponent for the last game of the 2027 regular season and gets the first pick of Round 13
-        in the 2027 draft.
-      </li>
-    </ul>
+    <div className="mb-4">
+      <p className="text-sm">
+        The winner picks their opponent for the last game of the 2027 regular season and gets the first pick of Round
+        13 in the 2027 draft.
+      </p>
+      <details className="mt-2">
+        <summary className="min-h-9 cursor-pointer py-1.5 text-sm font-semibold text-muted">How it works</summary>
+        <ul className="list-disc space-y-1 pl-5 text-sm text-muted">
+          <li>
+            Pick the winner of all 14 games, 7 in each bracket. The best score wins; you can get {BRACKET_POINTS * 2}{' '}
+            points.
+          </li>
+          <li>
+            Points per game: first round and 5th or 11th place {SLOT_POINTS.q1}, semifinals and 3rd or 9th place{' '}
+            {SLOT_POINTS.s1}, the finals {SLOT_POINTS.final}.
+          </li>
+          <li>A tie is settled by the closest guess at the championship game’s combined score.</li>
+        </ul>
+      </details>
+    </div>
   );
 }
 
@@ -185,19 +191,31 @@ function SignedOut({
       >
         Sign in to enter
       </button>
-      <Entrants state={state} teams={teams} />
     </div>
   );
 }
 
 function Entrants({ state, teams }: { state: ChallengeState; teams: TeamLookup }) {
-  const total = Object.keys(teams).length;
-  const waiting = Object.values(teams).filter((t) => !state.entered.includes(t.id));
+  const all = Object.values(teams);
+  const isIn = (id: string) => state.entered.includes(id);
+  const ordered = [...all.filter((t) => isIn(t.id)), ...all.filter((t) => !isIn(t.id))];
   return (
-    <p className="mt-4 text-xs text-muted">
-      {state.entered.length} of {total} are in
-      {waiting.length > 0 && waiting.length < total ? `. Still to pick: ${waiting.map((t) => t.name).join(', ')}.` : '.'}
-    </p>
+    <div className="mb-5">
+      <p className="mb-2 text-sm font-semibold">
+        {state.entered.length} of {all.length} have entered
+      </p>
+      <ul className="flex flex-wrap gap-1.5">
+        {ordered.map((t) => (
+          <li
+            key={t.id}
+            className={`rounded-full px-2.5 py-1 text-xs font-semibold ${isIn(t.id) ? 'bg-in-soft text-in' : 'bg-raised text-muted'}`}
+          >
+            {isIn(t.id) ? '✓ ' : ''}
+            {t.name}
+          </li>
+        ))}
+      </ul>
+    </div>
   );
 }
 
@@ -220,6 +238,7 @@ function Builder({
   const [guess, setGuess] = useState(savedGuess === null || savedGuess === undefined ? '' : String(savedGuess));
   const [bracket, setBracket] = useState<BracketId>('playoff');
   const [busy, setBusy] = useState(false);
+  const [editing, setEditing] = useState(false);
   const [message, setMessage] = useState<{ text: string; good: boolean } | null>(null);
   // The saved picks arrive after the first render. Take them once, then leave the person's edits alone.
   const taken = useRef(state.me?.picks !== null);
@@ -262,9 +281,37 @@ function Builder({
     if (reply.error) setMessage({ text: reply.error, good: false });
     else {
       setMessage({ text: 'Saved. You can change your picks until they lock.', good: true });
+      setEditing(false);
       await reload();
     }
   };
+
+  const savedComplete = isComplete(seeds, saved) && savedGuess !== null && savedGuess !== undefined;
+  if (savedComplete && !editing && !dirty) {
+    const name = (id: string | undefined) => (id ? (teams[id]?.name ?? id) : '–');
+    return (
+      <div className="rounded-xl bg-card p-4 ring-1 ring-line">
+        <p className="text-base font-bold">Your picks are in</p>
+        <dl className="mt-2 grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-sm">
+          <dt className="text-muted">Champion</dt>
+          <dd className="font-semibold">{name(saved['playoff-final'])}</dd>
+          <dt className="text-muted">Consolation winner</dt>
+          <dd className="font-semibold">{name(saved['consolation-final'])}</dd>
+          <dt className="text-muted">Tie-breaker</dt>
+          <dd className="font-semibold tabular-nums">{savedGuess}</dd>
+        </dl>
+        {message && <p className={`mt-3 text-sm ${message.good ? 'text-in' : 'text-bad'}`}>{message.text}</p>}
+        <p className="mt-2 text-xs text-muted">Picks stay private until {easternTime(state.closesAt)}.</p>
+        <button
+          type="button"
+          onClick={() => setEditing(true)}
+          className="mt-3 min-h-10 rounded-full bg-raised px-5 text-sm font-semibold"
+        >
+          Edit my picks
+        </button>
+      </div>
+    );
+  }
 
   return (
     <div>
@@ -321,7 +368,6 @@ function Builder({
         </span>
       </div>
       {message && <p className={`mt-3 text-sm ${message.good ? 'text-in' : 'text-bad'}`}>{message.text}</p>}
-      <Entrants state={state} teams={teams} />
     </div>
   );
 }

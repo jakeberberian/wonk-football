@@ -31,7 +31,7 @@ import { PageViews } from './PageViews';
 import { PickGames } from './PickGames';
 import { Sportsbook } from './Sportsbook';
 import { Standings } from './Standings';
-import type { TeamLookup } from './ui';
+import { Segmented, type TeamLookup } from './ui';
 
 const TABS = [
   { id: 'picks', label: 'Picks' },
@@ -74,6 +74,8 @@ export function App({ data, showOdds = false }: { data: LeagueData; showOdds?: b
   /** The address is only rewritten once it has been read. */
   const [addressRead, setAddressRead] = useState(false);
   const tab: TabId = regularOver && (view.tab === 'picks' || view.tab === 'path') ? 'bracket' : view.tab;
+  /** The part of the Playoffs tab in view. The challenge needs the sportsbook sign-in, so without one it is skipped. */
+  const playoffView = !showOdds && view.playoffs === 'challenge' ? 'bracket' : view.playoffs;
   const tabs = TABS.filter((t) => (t.id !== 'odds' || showOdds) && !(regularOver && (t.id === 'picks' || t.id === 'path')))
     .map((t) => (t.id === 'bracket' && regularOver ? { ...t, label: 'Playoffs' } : t));
   const show = (change: Partial<ViewState>) => setView((prev) => ({ ...prev, ...change }));
@@ -381,8 +383,9 @@ export function App({ data, showOdds = false }: { data: LeagueData; showOdds?: b
     else showToast('Copy this link to share:', url.toString());
   };
 
-  const seedNote =
-    table.pickedCount === 0
+  const seedNote = regularOver
+    ? ''
+    : table.pickedCount === 0
       ? 'Seeded from the current standings.'
       : table.mode === 'complete'
         ? 'Seeded from your scenario.'
@@ -529,7 +532,22 @@ export function App({ data, showOdds = false }: { data: LeagueData; showOdds?: b
           />
         )}
 
-        {tab === 'bracket' && regularOver && showOdds && (
+        {tab === 'bracket' && regularOver && (
+          <div className="mb-6">
+            <Segmented
+              label="Playoffs section"
+              value={playoffView}
+              onChange={(playoffs) => show({ playoffs })}
+              options={[
+                ...(showOdds ? [{ value: 'challenge' as const, label: 'Challenge' }] : []),
+                { value: 'bracket' as const, label: 'Bracket' },
+                { value: 'odds' as const, label: 'Odds' },
+              ]}
+            />
+          </div>
+        )}
+
+        {tab === 'bracket' && regularOver && showOdds && playoffView === 'challenge' && (
           <Challenge
             ask={book.ask}
             games={data.games}
@@ -540,8 +558,11 @@ export function App({ data, showOdds = false }: { data: LeagueData; showOdds?: b
           />
         )}
 
-        {tab === 'bracket' && (
+        {tab === 'bracket' && (!regularOver || playoffView !== 'challenge' || !showOdds) && (
           <Brackets
+            section={playoffView === 'odds' && regularOver ? 'odds' : 'bracket'}
+            games={data.games}
+            teamList={data.teams}
             bracket={view.bracket}
             week={view.bracketWeek}
             onBracket={(bracket) => show({ bracket })}

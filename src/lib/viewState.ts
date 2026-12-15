@@ -11,6 +11,9 @@ export type TabId = (typeof TAB_IDS)[number];
 export const LEAGUE_VIEWS = ['money', 'season', 'trades'] as const;
 export type LeagueView = (typeof LEAGUE_VIEWS)[number];
 
+export const PLAYOFF_VIEWS = ['challenge', 'bracket', 'odds'] as const;
+export type PlayoffView = (typeof PLAYOFF_VIEWS)[number];
+
 export const BRACKET_WEEKS = ['15', '16', '17'] as const;
 export type BracketWeek = (typeof BRACKET_WEEKS)[number];
 
@@ -20,6 +23,8 @@ export interface ViewState {
   pathTeam: string | null;
   bracket: BracketId;
   bracketWeek: BracketWeek;
+  /** Which part of the Playoffs tab is open. */
+  playoffs: PlayoffView;
   league: LeagueView;
   /** Week shown under League results. Null means the latest. */
   resultsWeek: number | null;
@@ -30,6 +35,7 @@ export const DEFAULT_VIEW: ViewState = {
   pathTeam: null,
   bracket: 'playoff',
   bracketWeek: '15',
+  playoffs: 'challenge',
   league: 'money',
   resultsWeek: null,
 };
@@ -41,7 +47,7 @@ const oneOf = <T extends string>(list: readonly T[], value: string | undefined):
 export function formatHash(view: ViewState): string {
   const parts: string[] = [view.tab];
   if (view.tab === 'path' && view.pathTeam) parts.push(view.pathTeam);
-  if (view.tab === 'bracket') parts.push(view.bracket, view.bracketWeek);
+  if (view.tab === 'bracket') parts.push(view.bracket, view.bracketWeek, view.playoffs);
   if (view.tab === 'league') {
     parts.push(view.league);
     if (view.league === 'season' && view.resultsWeek !== null) parts.push(String(view.resultsWeek));
@@ -51,13 +57,14 @@ export function formatHash(view: ViewState): string {
 
 /** Reads an address back. Parts it doesn't mention keep their current value. */
 export function parseHash(hash: string, current: ViewState, teamIds: readonly string[]): ViewState {
-  const [first, second, third] = hash.replace(/^#/, '').split('/');
+  const [first, second, third, fourth] = hash.replace(/^#/, '').split('/');
   const tab = oneOf(TAB_IDS, first) ?? 'picks';
   const next: ViewState = { ...current, tab };
   if (tab === 'path' && second && teamIds.includes(second)) next.pathTeam = second;
   if (tab === 'bracket') {
     next.bracket = oneOf(BRACKET_IDS, second) ?? current.bracket;
     next.bracketWeek = oneOf(BRACKET_WEEKS, third) ?? current.bracketWeek;
+    next.playoffs = oneOf(PLAYOFF_VIEWS, fourth) ?? current.playoffs;
   }
   if (tab === 'league') {
     next.league = oneOf(LEAGUE_VIEWS, second) ?? current.league;

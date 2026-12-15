@@ -247,6 +247,37 @@ end;
 $$;
 
 -- 'open', 'won', 'lost', 'void' (stake returned) or 'cashed' (sold back early).
+-- True once the regular season is over and the team can no longer reach its bracket's title game: it missed the
+-- bracket (playoffs are places 1-6, consolation 7-12) or it has lost a bracket game before the final.
+create or replace function public.book_team_out(t text, bracket text) returns boolean
+language sql stable set search_path = public as $$
+  select coalesce(
+    (select count(*) from games where week <= 14 and status = 'final') = 84
+    and (
+      not exists (select 1 from book_standings() s
+                  where s.team = t and s.place between case bracket when 'playoff' then 1 else 7 end
+                                                   and case bracket when 'playoff' then 6 else 12 end)
+      or exists (select 1 from games x
+                 where x.status = 'final' and x.score_a <> x.score_b
+                   and x.slot like bracket || '-%' and x.slot <> bracket || '-final'
+                   and t = case when x.score_a < x.score_b then x.team_a else x.team_b end)),
+    false);
+$$;
+
+-- The mile is the loser of the consolation fifth-place game, so only a consolation team that lost its first game
+-- (places 9-12) can be in it. Out once the season is over and the team has a bye or has won that first game.
+create or replace function public.book_mile_out(t text) returns boolean
+language sql stable set search_path = public as $$
+  select coalesce(
+    (select count(*) from games where week <= 14 and status = 'final') = 84
+    and (
+      not exists (select 1 from book_standings() s where s.team = t and s.place between 9 and 12)
+      or exists (select 1 from games x
+                 where x.status = 'final' and x.score_a <> x.score_b and x.slot like 'consolation-q%'
+                   and t = case when x.score_a > x.score_b then x.team_a else x.team_b end)),
+    false);
+$$;
+
 create or replace function public.book_result(b public.book_bets) returns text
 language plpgsql stable set search_path = public as $$
 declare
@@ -398,6 +429,15 @@ begin
       happened := seed <= case b.market when 'top_seed' then 1 when 'bye' then 2 else 6 end;
     end if;
     return case when happened then 'won' else 'lost' end;
+  end if;
+
+  -- A pick that is already out of its bracket loses now, not when the title game is played.
+  if b.market in ('champion', 'final', 'matchup', 'consolation', 'mile') then
+    if b.market in ('champion', 'final') and book_team_out(b.pick, 'playoff') then return 'lost'; end if;
+    if b.market = 'matchup' and (book_team_out(split_part(b.pick, '|', 1), 'playoff')
+                              or book_team_out(split_part(b.pick, '|', 2), 'playoff')) then return 'lost'; end if;
+    if b.market = 'consolation' and book_team_out(b.pick, 'consolation') then return 'lost'; end if;
+    if b.market = 'mile' and book_mile_out(b.pick) then return 'lost'; end if;
   end if;
 
   -- Decided once the title game matchup is entered.

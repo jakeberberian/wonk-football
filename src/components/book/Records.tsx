@@ -373,7 +373,7 @@ export function Leaders({ state, games, teams }: { state: BookState; games: read
       <Section>
         <Heading
           title="Leaderboard"
-          hint="Most Wonk Bucks after Week 17 picks their Week 1 opponent. Place at least one bet to qualify. Open bets count at what was staked."
+          hint="Wonk Book prize: most Wonk Bucks after Week 17 picks their Week 1 opponent in 2027. Place at least one bet to qualify. Open bets count at what was staked."
         />
         <ol>
           {rows.map((r) => {

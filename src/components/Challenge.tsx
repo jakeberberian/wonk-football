@@ -112,7 +112,7 @@ export function Challenge({
   return (
     <Section className="mb-8">
       <Heading
-        title="Bracket challenge"
+        title="Wonk Bracket challenge"
         hint={
           state.locked
             ? 'Picks are locked.'
@@ -149,8 +149,8 @@ function Rules() {
   return (
     <div className="mb-4">
       <p className="text-sm">
-        The winner picks their opponent for the last game of the 2027 regular season and gets the first pick of Round
-        13 in the 2027 draft.
+        Wonk Bracket prize: the winner gets the first pick of Round 13 in the 2027 draft.{' '}
+        <span className="text-muted">The Wonk Book has its own prize, a pick of Week 1 opponent.</span>
       </p>
       <details className="mt-2">
         <summary className="min-h-9 cursor-pointer py-1.5 text-sm font-semibold text-muted">How it works</summary>

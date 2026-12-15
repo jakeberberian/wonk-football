@@ -15,6 +15,8 @@ import { Slip, type Pick } from './book/Slip';
 import { Heading, Section, Segmented, type TeamLookup } from './ui';
 
 type View = 'games' | 'props' | 'futures' | 'mine' | 'leaders' | 'manager';
+type LinesView = 'games' | 'props' | 'futures';
+const isLines = (v: View): v is LinesView => v === 'games' || v === 'props' || v === 'futures';
 
 /** Used only for the read-only preview when betting isn't set up. */
 const PREVIEW_SETTINGS = { commissioner: '', bankroll: 1000, maxStake: 250, maxPropStake: 250, maxFutureStake: 250, maxParlayStake: 250 };
@@ -62,6 +64,8 @@ export function Sportsbook({
 }) {
   const { state, status, act, signOut } = book;
   const [chosenView, setView] = useState<View>('games');
+  // The page Lines opens on, so coming back from My Bets lands where you left.
+  const [lastLines, setLastLines] = useState<LinesView>('games');
   const [signingIn, setSigningIn] = useState(false);
   // Everything tapped so far, with the price it had then. Two or more picks make a parlay unless it's switched off.
   const [picks, setPicks] = useState<Array<{ key: string; price: number; line: number | null }>>([]);
@@ -141,6 +145,7 @@ export function Sportsbook({
           }),
         );
         setView('games');
+        setLastLines('games');
         const left = skipped.length
           ? ` Left out ${skipped.map((s) => `${name(s.teamId)} to win (${s.why.replace(/\.$/, '')})`).join(', ')}.`
           : '';
@@ -349,20 +354,34 @@ export function Sportsbook({
 
       <Segmented
         label="Sportsbook sections"
-        value={view}
-        onChange={setView}
+        value={isLines(view) ? 'lines' : view}
+        onChange={(next) => setView(next === 'lines' ? lastLines : next)}
         compact
         options={[
-          { value: 'games', label: 'Games' },
-          { value: 'props', label: 'Props' },
-          { value: 'futures', label: 'Futures' },
+          { value: 'lines' as const, label: 'Lines' },
           ...(looking ? [] : [{ value: 'mine' as const, label: 'My Bets' }]),
-          { value: 'leaders', label: 'Leaders' },
+          { value: 'leaders' as const, label: 'Leaders' },
           ...(banker
             ? [{ value: 'manager' as const, label: state && needsLines(state) ? 'Book •' : 'Book' }]
             : []),
         ]}
       />
+      {isLines(view) && (
+        <Segmented
+          label="Lines"
+          value={view}
+          onChange={(next) => {
+            setView(next);
+            setLastLines(next);
+          }}
+          compact
+          options={[
+            { value: 'games' as const, label: 'Games' },
+            { value: 'props' as const, label: 'Props' },
+            { value: 'futures' as const, label: 'Futures' },
+          ]}
+        />
+      )}
 
       {view === 'games' && posted?.open && (
         <div className="space-y-2">
@@ -441,7 +460,7 @@ export function Sportsbook({
           <li>Ties on game bets and exact numbers are refunded. Tied highest or lowest scorers all win.</li>
           <li>Season markets settle after Week 14. Biggest mover settles after the bracket.</li>
           <li>The commissioner can cancel an obvious pricing mistake.</li>
-          <li>Most Wonk Bucks after Week 17 picks their Week 1 opponent next season. Place at least one bet to qualify.</li>
+          <li>Wonk Book prize: most Wonk Bucks after Week 17 picks their Week 1 opponent in 2027. Place at least one bet to qualify. (The Wonk Bracket has its own prize.)</li>
         </ul>
       </details>
 

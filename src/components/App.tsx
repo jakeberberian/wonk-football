@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useBook } from '../hooks/useBook';
+import { Challenge } from './Challenge';
 import { useSimulation } from '../hooks/useSimulation';
 import { buildOfficialSlots, computeBracket, type BracketPicks } from '../lib/bracket';
 import { SLOTS, type BracketId, type SlotId } from '../lib/bracketShape';
@@ -81,7 +82,7 @@ export function App({ data, showOdds = false }: { data: LeagueData; showOdds?: b
   const [teamSkipped, setTeamSkipped] = useState(false);
   /** Someone outside the league, looking at the lines. */
   const [guest, setGuest] = useState(false);
-  const book = useBook(showOdds && (tab === 'odds' || accountOpen));
+  const book = useBook(showOdds && (tab === 'odds' || accountOpen || (tab === 'bracket' && regularOver)));
   const [picks, setPicks] = useState<Picks>({});
   // Winners to carry onto the Sportsbook slip. The Sportsbook takes them when it opens and clears this.
   const [betRequest, setBetRequest] = useState<Picks | null>(null);
@@ -525,6 +526,17 @@ export function App({ data, showOdds = false }: { data: LeagueData; showOdds?: b
                 }
               }, 50);
             }}
+          />
+        )}
+
+        {tab === 'bracket' && regularOver && showOdds && (
+          <Challenge
+            ask={book.ask}
+            games={data.games}
+            teams={teams}
+            myTeamId={myTeamId}
+            signedIn={book.state?.me?.teamId ?? null}
+            onSignIn={() => setAccountOpen(true)}
           />
         )}
 

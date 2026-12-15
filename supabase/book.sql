@@ -1384,6 +1384,11 @@ begin
                  from book_ledger() l where (l.bet).team_id = me)) end);
   end if;
 
+  -- The bracket challenge has its own functions (supabase/challenge.sql) and can be read without signing in.
+  if action in ('challenge', 'challengesave') then
+    return challenge_api(action, payload);
+  end if;
+
   if action in ('claim', 'login') then
     if pin is null or pin !~ '^[0-9]{4}$' then
       return jsonb_build_object('error', 'Enter a 4-digit PIN.');

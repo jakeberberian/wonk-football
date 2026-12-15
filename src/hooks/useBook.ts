@@ -1,6 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useRef, useState } from 'react';
+import type { ChallengeState } from '../lib/challenge';
 import type { AdminPerson, BetFactRow, BookState, ExposureParlays, ExposurePick, OddsLogRow } from '../lib/book';
 
 const TOKEN_KEY = 'wonk-book-token';
@@ -18,6 +19,7 @@ export interface Reply {
   parlays?: ExposureParlays;
   log?: OddsLogRow[];
   bets?: BetFactRow[];
+  challenge?: ChallengeState;
 }
 
 export type BookStatus = 'loading' | 'ready' | 'unavailable' | 'error';
@@ -117,11 +119,21 @@ export function useBook(active = true) {
     [refresh],
   );
 
+  /** One request with the saved sign-in, without refreshing the sportsbook. */
+  const ask = useCallback(async (action: string, payload: Record<string, unknown> = {}): Promise<Reply> => {
+    const reply = (await send(action, { ...payload, token: currentToken() })) as Reply;
+    if (reply.signedOut) {
+      setToken(null);
+      await refresh();
+    }
+    return reply;
+  }, [refresh]);
+
   const signOut = useCallback(async () => {
     await send('logout', { token: currentToken() });
     setToken(null);
     await refresh();
   }, [refresh]);
 
-  return { state, status, act, signOut, refresh };
+  return { state, status, act, ask, signOut, refresh };
 }

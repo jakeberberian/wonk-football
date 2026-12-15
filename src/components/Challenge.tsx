@@ -157,7 +157,7 @@ function Rules() {
       </li>
       <li>A tie is settled by the closest guess at the championship game’s combined score.</li>
       <li>
-        The winner picks their opponent for the last game of the 2027 regular season and gets the first pick of Round 15
+        The winner picks their opponent for the last game of the 2027 regular season and gets the first pick of Round 13
         in the 2027 draft.
       </li>
     </ul>

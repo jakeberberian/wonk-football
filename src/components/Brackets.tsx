@@ -217,9 +217,13 @@ export function Brackets({
   );
 
   const forms = useMemo(() => teamForms(teamList, games), [teamList, games]);
+  // Only games still to play: a finished game has nothing left to scout.
+  const played = new Set(games.filter((g) => g.slot && g.status === 'final').map((g) => g.slot));
   const scouted = SLOTS.flatMap((slot) => {
     const sides = result.games[slot].sides;
-    return sides[0].length === 1 && sides[1].length === 1 ? [{ slot, a: sides[0][0], b: sides[1][0] }] : [];
+    return sides[0].length === 1 && sides[1].length === 1 && !played.has(`${bracket}-${slot}`)
+      ? [{ slot, a: sides[0][0], b: sides[1][0] }]
+      : [];
   });
 
   const toggle = (withSim: boolean) => (
@@ -361,7 +365,7 @@ export function Brackets({
 
       {scouted.length > 0 && (
         <Section>
-          <Heading title="Matchup scouting" hint="Season stats for each game that is set. Tap one to open it." />
+          <Heading title="Matchup scouting" hint="Season stats for each game still to play. Tap one to open it." />
           <div className="space-y-2">
             {scouted.map(({ slot, a, b }) => (
               <Scouting

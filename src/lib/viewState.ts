@@ -40,6 +40,19 @@ export const DEFAULT_VIEW: ViewState = {
   resultsWeek: null,
 };
 
+/**
+ * The playoff week a visitor should land on: the first week with a bracket game still to play. If every
+ * game entered is final, the week after the last one played, so the page moves on as soon as the next
+ * week's games are entered. It stays on the last week once the final is played.
+ */
+export function currentBracketWeek(games: ReadonlyArray<{ week: number; slot?: string; status: string }>): BracketWeek {
+  const bracket = games.filter((g) => g.slot);
+  const open = bracket.filter((g) => g.status !== 'final').map((g) => g.week);
+  const played = bracket.filter((g) => g.status === 'final').map((g) => g.week);
+  const week = open.length ? Math.min(...open) : played.length ? Math.max(...played) + 1 : 15;
+  return String(Math.min(17, Math.max(15, week))) as BracketWeek;
+}
+
 const oneOf = <T extends string>(list: readonly T[], value: string | undefined): T | undefined =>
   list.find((item) => item === value);
 

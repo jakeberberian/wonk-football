@@ -10,7 +10,7 @@ import { REGULAR_SEASON_WEEKS } from '../lib/rules';
 import { analyzePaths, computeStandings, modelGames, tiebreakOutlook } from '../lib/scenario';
 import { buildSeason } from '../lib/season';
 import { decodeScenario, encodeScenario, STATE_PARAM } from '../lib/shareState';
-import { DEFAULT_VIEW, formatHash, parseHash, type TabId, type ViewState } from '../lib/viewState';
+import { currentBracketWeek, DEFAULT_VIEW, formatHash, parseHash, type TabId, type ViewState } from '../lib/viewState';
 import {
   applyPicks,
   computeClinch,
@@ -70,7 +70,11 @@ export function App({ data, showOdds = false }: { data: LeagueData; showOdds?: b
   // give way to the playoffs.
   const regularOver = data.games.filter((g) => g.week <= REGULAR_SEASON_WEEKS).every((g) => g.status === 'final');
   const firstTab: TabId = regularOver ? 'bracket' : 'picks';
-  const [view, setView] = useState<ViewState>({ ...DEFAULT_VIEW, tab: firstTab });
+  const [view, setView] = useState<ViewState>({
+    ...DEFAULT_VIEW,
+    tab: firstTab,
+    bracketWeek: currentBracketWeek(data.games),
+  });
   /** The address is only rewritten once it has been read. */
   const [addressRead, setAddressRead] = useState(false);
   const tab: TabId = regularOver && (view.tab === 'picks' || view.tab === 'path') ? 'bracket' : view.tab;

@@ -51,6 +51,37 @@ the bracket. A slot is the bracket (`playoff` or `consolation`), a dash, then:
 The consolation bracket seeds 7th to 12th the same way. Its `fifth` game is the
 11th place game, and its `final` decides the consolation winner.
 
+## Week-end playbook
+
+Run this once a week's games are final (Monday night or Tuesday). Steps 1 to 3 are the
+only database edits. The rest of the site moves on by itself.
+
+1. **Final scores.** In `games`, set `status` = `final`, the two scores, and `done_a` and
+   `done_b` = 10 for that week's games.
+2. **Label.** In `league_info`, set `updated_label` to `"Through Week N"` (keep the quotes).
+3. **Next week's games (playoffs only).** Run `supabase/advance_week.sql` in the SQL editor
+   after changing the 16 on its second line to the week you are creating (16, then 17). It
+   builds the matchups from the results, ties going to the better seed, and adds only games
+   that are missing. Check the list it returns against Yahoo.
+4. **Rosters, Wednesday after waivers.** Do the weekly roster update above.
+5. **Post the lines.** Sportsbook, Book, Lines, Post. Betting closes Thursday 8:15 PM ET
+   (`book_weeks`). Re-post after the roster update if you posted earlier.
+6. **Spot check.** Book, Leaders: the week's bets are settled and nothing is left open that
+   should have settled. Playoffs, Challenge: the new points look right.
+
+What moves on by itself once step 1 is done:
+
+- Bets settle from the scores, and the leaderboard and balances follow.
+- The bracket challenge scores each round. Picks are hidden until the lock, then shown.
+- The bracket marks finished games as final and locks them. The picks and sim tools only fill
+  games still to play, and the odds and rooting guide count only what is left.
+- The Playoffs page opens on the first week with a game still to play, and matchup scouting
+  lists only games still to play.
+- The sportsbook prices the next week that has games to play.
+- Markets that would repeat another price drop off the board once four teams are left.
+
+Still manual: the roster update (step 4), posting lines (step 5), and a note to the league.
+
 ## Trade grades
 
 `scripts/grade_trades.py` scores every traded player from public NFL box scores

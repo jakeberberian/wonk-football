@@ -486,6 +486,7 @@ export function Sportsbook({
             setPicks([]);
             setAsParlay(true);
           }}
+          onUseMatchup={(line) => setPicks([{ key: line.key, price: line.price, line: line.line }])}
           onPlaced={(message) => {
             setAsParlay(true);
             onToast(message);

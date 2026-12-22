@@ -45,6 +45,7 @@ export function Slip({
   onAccept,
   onClear,
   onPlaced,
+  onUseMatchup,
 }: {
   picks: readonly Pick[];
   asParlay: boolean;
@@ -63,6 +64,7 @@ export function Slip({
   onAccept: () => void;
   onClear: () => void;
   onPlaced: (message: string) => void;
+  onUseMatchup?: (line: BoardLine) => void;
 }) {
   if (picks.length === 0) return null;
 
@@ -141,6 +143,7 @@ export function Slip({
         onAccept={onAccept}
         onClear={onClear}
         onPlaced={() => onPlaced('Parlay placed. It’s in My Bets.')}
+        onUseMatchup={onUseMatchup}
         toggle={toggle}
       />
     );

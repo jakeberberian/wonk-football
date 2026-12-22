@@ -927,7 +927,30 @@ export function buildBoard(
       }
     }
   }
-  return lines;
+  return sameResultSamePrice(lines, games);
+}
+
+/**
+ * Two bets on the same result carry one price. When a season-long pick is decided by a game on this week's
+ * board (the champion in the title game, the consolation winner in its final, last place in the 11th-place
+ * game), it takes that game's moneyline price: the moneyline for the team's win, or for the other team's win
+ * when the pick is last place.
+ */
+export function sameResultSamePrice(lines: BoardLine[], games: readonly Game[]): BoardLine[] {
+  const decided: Array<{ market: Market; slot: string; loses: boolean }> = [
+    { market: 'champion', slot: 'playoff-final', loses: false },
+    { market: 'consolation', slot: 'consolation-final', loses: false },
+    { market: 'mile', slot: 'consolation-fifth', loses: true },
+  ];
+  const moneyline = new Map(lines.filter((l) => l.market === 'moneyline').map((l) => [`${l.gameId}|${l.pick}`, l]));
+  return lines.map((line) => {
+    const rule = decided.find((d) => d.market === line.market);
+    const game = rule && games.find((g) => g.slot === rule.slot && (g.teamAId === line.pick || g.teamBId === line.pick));
+    if (!rule || !game) return line;
+    const side = rule.loses ? (game.teamAId === line.pick ? game.teamBId : game.teamAId) : line.pick;
+    const same = moneyline.get(`${game.id}|${side}`);
+    return same ? { ...line, price: same.price } : line;
+  });
 }
 
 /** Every ordered pair of teams playing this week: the first outscores the second. A tie is a push. */

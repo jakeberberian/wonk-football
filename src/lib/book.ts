@@ -21,6 +21,7 @@ import {
   TWO_RESULT_EDGE,
   scorerImplied,
 } from './odds';
+import { bracketWinnerChances, type BracketContext } from './bracketOdds';
 import { REGULAR_SEASON_WEEKS, STARTERS } from './rules';
 import { DEFAULT_SEED, normalCdf, Rng, type GameModel, type SimulationResult } from './simulator';
 import type { Game } from './types';
@@ -29,6 +30,8 @@ import type { Game } from './types';
 export const LONGEST_LOPSIDED_UNDERDOG = 2_000;
 /** A game within this many points counts as a nail-biter. Also in book.sql. */
 export const NAILBITER_MARGIN = 5;
+/** Both semifinals decided by less than this many points. Also in book.sql. */
+export const SEMIS_CLOSE_MARGIN = 10;
 /** Draws used for the one-week props. */
 export const WEEK_DRAWS = 40_000;
 /** How many title game pairings are listed. */
@@ -51,12 +54,17 @@ export const WEEK_MARKETS = [
   'upsets',
   'h2h',
   'best_loser',
+  'biggest_margin',
+  'highest_game',
+  'high_scores',
+  'semis_close',
 ] as const;
 /** "Pick a team" futures, plus the exact title matchup. */
 export const FUTURE_MARKETS = [
   'champion',
   'final',
   'matchup',
+  'bracket_winner',
   'playoffs',
   'top_seed',
   'bye',
@@ -107,6 +115,7 @@ export const MARKET_TITLES: Record<Market, string> = {
   champion: 'Champion',
   final: 'Title game',
   matchup: 'Exact title matchup',
+  bracket_winner: 'Wonk Bracket winner',
   top_seed: '#1 seed',
   points_leader: 'Most regular-season points',
   playoffs: 'Playoffs',
@@ -123,6 +132,10 @@ export const MARKET_TITLES: Record<Market, string> = {
   upsets: 'Underdogs that win',
   h2h: 'Head to head',
   best_loser: 'Highest-scoring loser',
+  biggest_margin: 'Biggest blowout of the week (points apart)',
+  highest_game: 'Highest-scoring game of the week (both teams added)',
+  high_scores: `Teams that score ${BIG_LOSS} or more`,
+  semis_close: `Both semifinals decided by under ${SEMIS_CLOSE_MARGIN} points`,
   season_wins: 'Regular-season wins',
   season_rank: 'Final standing',
   season_finish: 'Exact finish in the standings',
@@ -537,6 +550,12 @@ export interface WeekOutlook {
   lowest: { line: number; over: number };
   closest: { line: number; over: number };
   upsets: { line: number; over: number };
+  /** The biggest gap in any game, the most points in any one game, and how many teams reach BIG_LOSS. */
+  blowout: { line: number; over: number };
+  bigGame: { line: number; over: number };
+  highs: { line: number; over: number };
+  /** Both semifinals under SEMIS_CLOSE_MARGIN, or null when this week has no pair of semifinals. */
+  semisClose: number | null;
 }
 
 /** The half point nearest the middle of a sorted sample, and the share of it that lands above. */
@@ -586,6 +605,11 @@ export function simulateWeek(
   const floor = new Float64Array(draws);
   const gap = new Float64Array(draws);
   const upset = new Float64Array(draws);
+  const blow = new Float64Array(draws);
+  const duel = new Float64Array(draws);
+  const highs = new Float64Array(draws);
+  const semis = games.flatMap((g, k) => (g.slot === 'playoff-s1' || g.slot === 'playoff-s2' ? [k] : []));
+  let semisTight = 0;
   const score = new Float64Array(sides.length);
   let close = 0;
   let bigScore = 0;
@@ -613,8 +637,15 @@ export function simulateWeek(
     let hardLuck = false;
     let closest = Infinity;
     let upsets = 0;
+    let widest = 0;
+    let richest = 0;
+    let many = 0;
     for (let i = 0; i < sides.length; i += 2) {
       const apart = Math.abs(score[i] - score[i + 1]);
+      widest = Math.max(widest, apart);
+      richest = Math.max(richest, score[i] + score[i + 1]);
+      if (score[i] >= BIG_LOSS) many++;
+      if (score[i + 1] >= BIG_LOSS) many++;
       if (apart < NAILBITER_MARGIN) tight = true;
       if (Math.min(score[i], score[i + 1]) >= BIG_LOSS) hardLuck = true;
       closest = Math.min(closest, apart);
@@ -627,6 +658,10 @@ export function simulateWeek(
     loser[bestLoser]++;
     gap[d] = closest;
     upset[d] = upsets;
+    blow[d] = widest;
+    duel[d] = richest;
+    highs[d] = many;
+    if (semis.length === 2 && semis.every((k) => Math.abs(score[2 * k] - score[2 * k + 1]) < SEMIS_CLOSE_MARGIN)) semisTight++;
     if (tight) close++;
     if (hardLuck) bigLoss++;
   }
@@ -635,18 +670,26 @@ export function simulateWeek(
   floor.sort();
   gap.sort();
   upset.sort();
-  // The underdog count is whole, so pick the half point that splits the draws closest to even.
-  let upsetLine = 0.5;
-  let upsetOver = 1;
-  for (let k = 0.5; k < games.length; k++) {
-    let above = 0;
-    for (const value of upset) if (value > k) above++;
-    const over = above / draws;
-    if (Math.abs(over - 0.5) < Math.abs(upsetOver - 0.5)) {
-      upsetLine = k;
-      upsetOver = over;
+  blow.sort();
+  duel.sort();
+  // A count is whole, so pick the half point that splits the draws closest to even.
+  const countLine = (counts: Float64Array, most: number): { line: number; over: number } => {
+    let line = 0.5;
+    let over = 1;
+    for (let k = 0.5; k < most; k++) {
+      let above = 0;
+      for (const value of counts) if (value > k) above++;
+      const share = above / draws;
+      if (Math.abs(share - 0.5) < Math.abs(over - 0.5)) {
+        line = k;
+        over = share;
+      }
     }
-  }
+    return { line, over };
+  };
+  const upsetCount = countLine(upset, games.length);
+  const upsetLine = upsetCount.line;
+  const upsetOver = upsetCount.over;
   const bestLine = halfPoint(best[draws >> 1]);
   let above = 0;
   for (const value of best) if (value > bestLine) above++;
@@ -668,6 +711,10 @@ export function simulateWeek(
     lowest: medianLine(floor),
     closest: medianLine(gap),
     upsets: { line: upsetLine, over: upsetOver },
+    blowout: medianLine(blow),
+    bigGame: medianLine(duel),
+    highs: countLine(highs, sides.length),
+    semisClose: semis.length === 2 ? semisTight / draws : null,
   };
 }
 
@@ -801,6 +848,7 @@ export function buildBoard(
   allGames: readonly Game[],
   models: Record<string, GameModel>,
   sim: SimulationResult,
+  bracket?: BracketContext | null,
 ): BoardLine[] {
   const lines: BoardLine[] = [];
   const games = allGames.filter((g) => g.week === week);
@@ -849,6 +897,10 @@ export function buildBoard(
     lines.push(...ladder('lowest_score', outlook.lowestLadder));
     lines.push(...twoWay('closest_game', ['over', 'under'], outlook.closest.over, outlook.closest.line));
     lines.push(...twoWay('upsets', ['over', 'under'], outlook.upsets.over, outlook.upsets.line));
+    lines.push(...twoWay('biggest_margin', ['over', 'under'], outlook.blowout.over, outlook.blowout.line));
+    lines.push(...twoWay('highest_game', ['over', 'under'], outlook.bigGame.over, outlook.bigGame.line));
+    lines.push(...twoWay('high_scores', ['over', 'under'], outlook.highs.over, outlook.highs.line));
+    if (outlook.semisClose !== null) lines.push(...twoWay('semis_close', ['yes', 'no'], outlook.semisClose, null));
     // So far, the average of the model and how often it has really happened.
     const bigLoss = (outlook.bigLoss + (past.bigLossWeeks + 1) / (past.weeks + 2)) / 2;
     lines.push(...twoWay('loses_150', ['yes', 'no'], bigLoss, null));
@@ -925,6 +977,13 @@ export function buildBoard(
       if (final.p >= 0.005 && implied <= MAX_PROP_IMPLIED) {
         lines.push(makeLine('matchup', null, final.teamIds.join('|'), implied, null, undefined, final.p));
       }
+    }
+  }
+  // Who wins the bracket challenge: priced once the picks are locked and until every bracket game is final.
+  if (bracket) {
+    for (const [id, p] of Object.entries(bracketWinnerChances(bracket, allGames))) {
+      const implied = futureImplied(p);
+      if (p >= 0.005 && implied <= MAX_PROP_IMPLIED) lines.push(makeLine('bracket_winner', null, id, implied, null, undefined, p));
     }
   }
   return sameResultSamePrice(lines, games);
@@ -1230,6 +1289,9 @@ export function describeBet(
     case 'lowest_score':
     case 'closest_game':
     case 'upsets':
+    case 'biggest_margin':
+    case 'highest_game':
+    case 'high_scores':
       return { title: `${side} ${bet.line}`, detail: `Week ${week} · ${title}` };
     case 'team_total': {
       const [team, way] = bet.pick.split('|');
@@ -1258,6 +1320,7 @@ export function describeBet(
     case 'nailbiter':
     case 'two_hundred':
     case 'loses_150':
+    case 'semis_close':
       return { title: `${answer}: ${title}`, detail: `Week ${week}` };
     case 'week_high':
       return { title: `${answer}: ${title}`, detail: `Week ${week} · beat ${bet.line?.toFixed(2)}` };

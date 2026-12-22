@@ -1,9 +1,11 @@
 'use client';
 
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import type { useBook } from '../hooks/useBook';
 import { blockedReason, boardChanges, buildBoard, featuredParlays, postPayload, slipFromPicks, type BoardLine, type FeaturedParlay } from '../lib/book';
 import { formatPrice, PARLAY, parlayPrice } from '../lib/odds';
+import type { BracketContext } from '../lib/bracketOdds';
+import type { ChallengeState } from '../lib/challenge';
 import type { GameModel, SimulationResult, TeamRecord } from '../lib/simulator';
 import type { Game, Side, TeamInfo } from '../lib/types';
 import { needsLines, SignIn, Wallet, type Act } from './book/Account';
@@ -38,6 +40,7 @@ export function Sportsbook({
   onToast,
   request,
   onRequestHandled,
+  bracketInputs,
 }: {
   /** Every game of the season, finals included. */
   games: readonly Game[];
@@ -61,6 +64,8 @@ export function Sportsbook({
   /** Winners picked on another page, to put on the slip as a parlay. */
   request?: Record<string, Side> | null;
   onRequestHandled?: () => void;
+  /** What the Wonk Bracket winner prices need besides the challenge entries. */
+  bracketInputs?: Omit<BracketContext, 'entries' | 'seeds'>;
 }) {
   const { state, status, act, signOut } = book;
   const [chosenView, setView] = useState<View>('games');
@@ -76,9 +81,30 @@ export function Sportsbook({
     const waiting = games.filter((g) => g.status !== 'final').map((g) => g.week);
     return waiting.length ? Math.min(...waiting) : null;
   }, [games]);
+  // The bracket challenge's locked entries, for the Wonk Bracket winner prices. Only the banker prices a board.
+  const [challenge, setChallenge] = useState<ChallengeState | null>(null);
+  const actRef = useRef(act);
+  actRef.current = act;
+  useEffect(() => {
+    if (!state?.me?.commissioner) return;
+    let live = true;
+    void actRef.current('challenge', {}).then((reply) => {
+      if (live && reply.challenge?.locked) setChallenge(reply.challenge);
+    });
+    return () => {
+      live = false;
+    };
+  }, [state?.me?.commissioner]);
+  const bracket = useMemo<BracketContext | null>(
+    () =>
+      challenge && bracketInputs && challenge.seeds.playoff && challenge.seeds.consolation
+        ? { ...bracketInputs, entries: challenge.entries, seeds: { playoff: challenge.seeds.playoff, consolation: challenge.seeds.consolation } }
+        : null,
+    [challenge, bracketInputs],
+  );
   const localBoard = useMemo(
-    () => (sim && localWeek !== null ? buildBoard(localWeek, games, models, sim) : null),
-    [sim, localWeek, games, models],
+    () => (sim && localWeek !== null ? buildBoard(localWeek, games, models, sim, bracket) : null),
+    [sim, localWeek, games, models, bracket],
   );
 
   // What a re-post would change against the lines bettors see now.

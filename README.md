@@ -79,6 +79,11 @@ What moves on by itself once step 1 is done:
   lists only games still to play.
 - The sportsbook prices the next week that has games to play.
 - Markets that would repeat another price drop off the board once four teams are left.
+- One result, one price: a champion, consolation or last-place pick takes its game's moneyline,
+  and two semifinal winners on the parlay slip become the exact title matchup bet.
+- The Wonk Bracket winner market is priced from the locked challenge entries when the banker's
+  page builds the board. Nothing to enter. It settles after the 14th bracket game is final:
+  most points, then the closest guess at the title game's total; an exact tie for first is a push.
 
 Still manual: the roster update (step 4), posting lines (step 5), and a note to the league.
 

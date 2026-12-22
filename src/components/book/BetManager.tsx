@@ -343,6 +343,7 @@ const PILLS: Record<string, string> = {
   champion: 'Champion',
   final: 'Title game',
   matchup: 'Matchup',
+  bracket_winner: 'Wonk Bracket',
   playoffs: 'Playoffs',
   top_seed: '#1 seed',
   bye: 'Bye',

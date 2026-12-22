@@ -117,6 +117,8 @@ export function App({ data, showOdds = false }: { data: LeagueData; showOdds?: b
   );
   const official = useMemo(() => buildOfficialSlots(season.playoffGames, strengths, settings), [season, strengths]);
 
+  const bracketInputs = useMemo(() => ({ strengths, official, sigma: settings.sigmaBase }), [strengths, official]);
+
   // Reality: no picks applied.
   const realGames = useMemo(() => applyPicks(season.open, NO_PICKS), [season]);
   const models = useMemo(() => modelGames(realGames, strengths, settings), [realGames, strengths]);
@@ -615,6 +617,7 @@ export function App({ data, showOdds = false }: { data: LeagueData; showOdds?: b
             onToast={showToast}
             request={betRequest}
             onRequestHandled={() => setBetRequest(null)}
+            bracketInputs={bracketInputs}
           />
         )}
 

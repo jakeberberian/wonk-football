@@ -360,12 +360,16 @@ const ANSWERS: Record<string, string> = { yes: 'Yes', no: 'No', over: 'Over', un
 
 /** A line on a question that has one: the over/under number. */
 const hasNumber = (market: Market) => market === 'best_score' || (WEEK_NUMBERS as readonly string[]).includes(market);
-const WEEK_NUMBERS = ['week_points', 'lowest_score', 'closest_game', 'upsets'] as const;
+const WEEK_NUMBERS = ['week_points', 'lowest_score', 'closest_game', 'upsets', 'biggest_margin', 'highest_game', 'high_scores'] as const;
 const HINTS: Partial<Record<Market, string>> = {
   week_points: 'All 12 scores added together.',
   lowest_score: 'The lowest single score of the week.',
   closest_game: 'The smallest gap between two teams in any game.',
   upsets: 'An underdog is the team with the plus spread.',
+  biggest_margin: 'The widest gap between two teams in any game.',
+  highest_game: 'The most points scored by both teams in any one game.',
+  high_scores: 'How many of the week’s scores reach 150.',
+  semis_close: 'Both playoff semifinals end within 10 points.',
 };
 
 /** Yes/no or over/under questions. A side that isn't sold is simply left out. */
@@ -435,7 +439,11 @@ const WEEK_QUESTIONS = [
   'lowest_score',
   'closest_game',
   'upsets',
+  'biggest_margin',
+  'highest_game',
+  'high_scores',
   'nailbiter',
+  'semis_close',
   'loses_150',
   'two_hundred',
   'week_high',
@@ -563,6 +571,7 @@ const CHIPS: Record<Future, { chip: string; title: string }> = {
   champion: { chip: 'Champion', title: 'To win the league' },
   specials: { chip: 'Specials', title: 'Season specials' },
   matchup: { chip: 'Matchup', title: 'Exact title matchup' },
+  bracket_winner: { chip: 'Wonk Bracket', title: 'Wonk Bracket winner' },
   top_seed: { chip: '#1 seed', title: 'To finish as the #1 seed' },
   points_leader: { chip: 'Points', title: 'Most regular-season points' },
   final: { chip: 'Title game', title: 'To reach the title game' },
@@ -579,7 +588,7 @@ const CHIPS: Record<Future, { chip: string; title: string }> = {
 
 /** The futures, gathered into a few groups. A market the book doesn't offer drops out of its group. */
 const FUTURE_GROUPS: ReadonlyArray<{ id: string; label: string; markets: readonly Future[] }> = [
-  { id: 'title', label: 'Title', markets: ['champion', 'matchup', 'final', 'consolation', 'mile'] },
+  { id: 'title', label: 'Title', markets: ['champion', 'matchup', 'final', 'consolation', 'mile', 'bracket_winner'] },
   { id: 'playoffs', label: 'Playoffs', markets: ['playoffs', 'bye', 'top_seed'] },
   { id: 'season', label: 'Season', markets: ['season_wins', 'season_rank', 'season_finish', 'record_leader', 'points_leader', 'biggest_mover'] },
   { id: 'specials', label: 'Specials', markets: ['specials'] },
@@ -590,6 +599,7 @@ const RULES: Record<Future, string> = {
   champion: 'Wins if the team wins the title game.',
   final: 'Wins if the team plays in the title game.',
   matchup: 'Wins if exactly these two teams play in the title game.',
+  bracket_winner: 'Wins if this manager’s bracket finishes first in the Wonk Bracket challenge (the title game’s total breaks a tie on points). An exact tie for first is a push.',
   top_seed: 'Wins if the team finishes as the #1 seed.',
   points_leader: 'Wins if the team scores the most points in the regular season.',
   playoffs: 'Wins if the team finishes in the top 6.',

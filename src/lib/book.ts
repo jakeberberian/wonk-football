@@ -18,6 +18,7 @@ import {
   MAX_PROP_IMPLIED,
   PARLAY,
   propImplied,
+  TWO_RESULT_EDGE,
   scorerImplied,
 } from './odds';
 import { REGULAR_SEASON_WEEKS, STARTERS } from './rules';
@@ -920,7 +921,7 @@ export function buildBoard(
   }
   if (!titleGameSet) {
     for (const final of season.finals.slice(0, MATCHUPS_OFFERED)) {
-      const implied = futureImplied(final.p);
+      const implied = Math.max(futureImplied(final.p), final.p / (1 - TWO_RESULT_EDGE));
       if (final.p >= 0.005 && implied <= MAX_PROP_IMPLIED) {
         lines.push(makeLine('matchup', null, final.teamIds.join('|'), implied, null, undefined, final.p));
       }

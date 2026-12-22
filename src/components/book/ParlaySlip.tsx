@@ -2,7 +2,7 @@
 
 import { useState, type ReactNode } from 'react';
 import { describeBet, freeParlayOffer, parlayRoom, winReturn, type BoardLine, type BookState } from '../../lib/book';
-import { formatPrice, PARLAY, parlayPrice } from '../../lib/odds';
+import { decimalOdds, formatPrice, PARLAY, parlayPrice, parlayQuote } from '../../lib/odds';
 import type { Game, TeamInfo } from '../../lib/types';
 import type { TeamLookup } from '../ui';
 import { SignIn, type Act } from './Account';
@@ -55,6 +55,15 @@ export function ParlaySlip({
   const me = state.me;
   const enough = legs.length >= PARLAY.minLegs;
   const price = enough ? parlayPrice(legs.map((l) => l.line.price)) : null;
+  // Why a parlay is refused: it would pay less than its best leg. Say what it would pay, and point to the
+  // exact title matchup when the legs are two teams that would meet there.
+  const quote = enough && price === null ? parlayQuote(legs.map((l) => l.line.price)) : null;
+  const best = legs.reduce<BoardLine | null>((b, l) => (b === null || decimalOdds(l.line.price) > decimalOdds(b.price) ? l.line : b), null);
+  const picks = legs.map((l) => l.line.pick);
+  const pair = legs.length === 2 && legs.every((l) => l.line.market === 'moneyline') ? picks : null;
+  const matchup = pair
+    ? state.board?.lines.find((l) => l.market === 'matchup' && l.pick.split('|').length === 2 && pair.every((id) => l.pick.split('|').includes(id)))
+    : undefined;
   const moved = legs.some((l) => l.line.price !== l.seenPrice || l.line.line !== l.seenLine);
   const room = me ? parlayRoom(me.bets, week, state.settings) : state.settings.maxParlayStake;
   const most = me ? Math.floor(Math.min(room, me.available)) : room;
@@ -126,7 +135,10 @@ export function ParlaySlip({
           <p className="mt-2 text-sm text-muted">Add a leg from another matchup.</p>
         ) : price === null ? (
           <p role="status" className="mt-2 text-sm font-semibold text-bye">
-            This pays no more than its best leg. Bet that one by itself, or change a leg.
+            {quote !== null && best ? `As a parlay this pays ${formatPrice(quote)}, no better than ${formatPrice(best.price)} on its best leg. ` : 'This pays no more than its best leg. '}
+            {matchup
+              ? `Both teams winning means they meet in the title game: the exact title matchup pays ${formatPrice(matchup.price)} (Futures, Title).`
+              : 'Bet that one by itself, or change a leg.'}
           </p>
         ) : blocked ? (
           <p className="mt-2 text-sm font-semibold text-bad">{blocked}</p>

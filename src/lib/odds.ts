@@ -28,6 +28,13 @@ export const CURVES = {
   future: { even: 0.12, tail: 0.45 },
 } as const satisfies Record<string, Curve>;
 
+/**
+ * A bet on two results at once (the exact title matchup) keeps at least the
+ * 2-leg parlay's 20% of the fair payout, so it never beats a parlay of the same
+ * two games by much. Long shots keep their own, larger edge.
+ */
+export const TWO_RESULT_EDGE = 0.2;
+
 /** The longest price offered on anything. It also limits how much one hit can win. */
 export const LONGEST_PRICE = 2_500;
 /** Futures can go longer: up to 100-1. Parlays still stop at LONGEST_PRICE. */
@@ -131,15 +138,20 @@ export const formatDecimal = (price: number): string => decimalOdds(price).toFix
  * or a combination that would pay no more than its best leg on its own.
  */
 export function parlayPrice(prices: readonly number[]): number | null {
+  const price = parlayQuote(prices);
+  if (price === null) return null;
+  return decimalOdds(price) > Math.max(...prices.map(decimalOdds)) + 1e-9 ? price : null;
+}
+
+/** What the parlay formula gives before the best-leg check, or null if it pays nothing or has the wrong number of legs. */
+export function parlayQuote(prices: readonly number[]): number | null {
   if (prices.length < PARLAY.minLegs || prices.length > PARLAY.maxLegs) return null;
-  const each = prices.map(decimalOdds);
-  const product = each.reduce((p, d) => p * d, 1);
+  const product = prices.map(decimalOdds).reduce((p, d) => p * d, 1);
   const paid = product * (1 - parlayMargin(product, prices.length));
   if (paid <= 1) return null;
   const raw = paid >= 2 ? (paid - 1) * 100 : -100 / (paid - 1);
   const rounded = Math.min(LONGEST_PRICE, Math.max(SHORTEST_PRICE, roundPrice(raw)));
-  const price = rounded === -100 ? 100 : rounded;
-  return decimalOdds(price) > Math.max(...each) + 1e-9 ? price : null;
+  return rounded === -100 ? 100 : rounded;
 }
 
 export function formatPrice(price: number): string {

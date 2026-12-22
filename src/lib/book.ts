@@ -875,16 +875,21 @@ export function buildBoard(
   const season = sim.season;
   lines.push(...twoWay('cut_on_points', ['yes', 'no'], season.cutOnPoints, null));
   lines.push(...twoWay('eight_wins_out', ['yes', 'no'], season.eightWinsMisses, null));
-  lines.push(...twoWay('top_seed_title', ['yes', 'no'], season.topSeedWinsTitle, null));
-  lines.push(...twoWay('low_seed_title', ['yes', 'no'], season.lowSeedWinsTitle, null));
-  lines.push(...twoWay('no_bye_final', ['yes', 'no'], season.noByeTeamInFinal, null));
+  // With four teams left, these three say what the champion and exact-matchup prices already say.
+  const fourLeft = games.some((g) => g.slot === 'playoff-s1' || g.slot === 'playoff-final');
+  if (!fourLeft) {
+    lines.push(...twoWay('top_seed_title', ['yes', 'no'], season.topSeedWinsTitle, null));
+    lines.push(...twoWay('low_seed_title', ['yes', 'no'], season.lowSeedWinsTitle, null));
+    lines.push(...twoWay('no_bye_final', ['yes', 'no'], season.noByeTeamInFinal, null));
+  }
 
   // Seeding and points are settled once the regular season is over.
   const regularLeft = allGames.some((g) => g.week <= REGULAR_SEASON_WEEKS && g.status !== 'final');
   const titleGameSet = allGames.some((g) => g.slot === 'playoff-final');
   const futures: Array<[Market, (id: string) => number]> = [
     ['champion', (id) => sim.teams[id].places[0]],
-    ['final', (id) => (titleGameSet ? 0 : sim.teams[id].places[0] + sim.teams[id].places[1])],
+    // In the semifinals, reaching the title game is the semifinal moneyline.
+    ['final', (id) => (titleGameSet || fourLeft ? 0 : sim.teams[id].places[0] + sim.teams[id].places[1])],
     ['playoffs', (id) => (regularLeft ? sim.teams[id].playoff : 0)],
     ['top_seed', (id) => (regularLeft ? sim.teams[id].seeds[0] : 0)],
     ['bye', (id) => (regularLeft ? sim.teams[id].bye : 0)],

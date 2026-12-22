@@ -6,7 +6,7 @@ import { SLOT_WEEK, SLOTS, type BracketId, type Slot, type SlotId } from '../lib
 import { formatOdds, formatPoints } from '../lib/format';
 import { teamForms } from '../lib/scouting';
 import type { Game, TeamInfo } from '../lib/types';
-import type { BracketWeek } from '../lib/viewState';
+import { currentBracketWeek, type BracketWeek } from '../lib/viewState';
 import { PAYOUTS, PUNISHMENT } from '../lib/rules';
 import { OddsTable, RootingGuide } from './PlayoffTools';
 import { Scouting } from './Scouting';
@@ -188,6 +188,12 @@ export function Brackets({
 }) {
   const result = results[bracket];
   const copy = BRACKET_COPY[bracket];
+  // Rounds already played drop off: the bracket only looks forward. Results stay under League.
+  const firstWeek = Number(currentBracketWeek(games));
+  const firstColumn = firstWeek - 15;
+  const shift = COLUMN_X[firstColumn];
+  const shownWeek = Number(week) < firstWeek ? String(firstWeek) : week;
+  const visible = (slot: Slot) => SLOT_WEEK[slot] >= firstWeek;
   const champion = result.games.final.winner;
   const mileLoser =
     bracket === 'consolation' && result.games.fifth.winner
@@ -277,22 +283,24 @@ export function Brackets({
         />
         {toggle(true)}
 
-        {/* Wide screens: the whole tree. */}
+        {/* Wide screens: the rounds still to play. */}
         <div className="mt-4 hidden overflow-x-auto p-px min-[900px]:block">
-          <div className="relative mx-auto h-[276px] w-[820px]">
-            {(['Week 15', 'Week 16 · Semifinals', 'Week 17 · Final'] as const).map((label, i) => (
-              <p
-                key={label}
-                className="absolute top-0 text-sm font-semibold text-muted"
-                style={{ left: COLUMN_X[i], width: CARD_WIDTH }}
-              >
-                {label}
-              </p>
-            ))}
-            <svg className="absolute inset-0" width="820" height="276" aria-hidden="true">
-              {CONNECTORS.map(([from, y1, to, y2]) => {
-                const x1 = COLUMN_X[from] + CARD_WIDTH;
-                const x2 = COLUMN_X[to];
+          <div className="relative mx-auto h-[276px]" style={{ width: 820 - shift }}>
+            {(['Week 15', 'Week 16 · Semifinals', 'Week 17 · Final'] as const).map((label, i) =>
+              i < firstColumn ? null : (
+                <p
+                  key={label}
+                  className="absolute top-0 text-sm font-semibold text-muted"
+                  style={{ left: COLUMN_X[i] - shift, width: CARD_WIDTH }}
+                >
+                  {label}
+                </p>
+              ),
+            )}
+            <svg className="absolute inset-0" width={820 - shift} height="276" aria-hidden="true">
+              {CONNECTORS.filter(([from]) => from >= firstColumn).map(([from, y1, to, y2]) => {
+                const x1 = COLUMN_X[from] - shift + CARD_WIDTH;
+                const x2 = COLUMN_X[to] - shift;
                 return (
                   <path
                     key={`${from}-${y1}`}
@@ -304,23 +312,25 @@ export function Brackets({
                 );
               })}
             </svg>
-            {(Object.keys(TREE) as Slot[]).map((slot) => (
+            {(Object.keys(TREE) as Slot[]).filter(visible).map((slot) => (
               <div
                 key={slot}
                 className="absolute"
-                style={{ left: COLUMN_X[TREE[slot]!.column], top: TREE[slot]!.top, width: CARD_WIDTH }}
+                style={{ left: COLUMN_X[TREE[slot]!.column] - shift, top: TREE[slot]!.top, width: CARD_WIDTH }}
               >
                 {matchup(slot)}
               </div>
             ))}
-            <div className="absolute" style={{ left: COLUMN_X[2], top: 214, width: CARD_WIDTH }}>
+            <div className="absolute" style={{ left: COLUMN_X[2] - shift, top: 214, width: CARD_WIDTH }}>
               {announcement}
             </div>
           </div>
-          <div className="mx-auto mt-4 grid w-[820px] grid-cols-[240px_240px_240px] gap-x-[50px] border-t border-line pt-3">
-            <span />
-            {(['fifth', 'third'] as const).map((slot) => (
-              <div key={slot}>
+          <div
+            className="mx-auto mt-4 grid gap-x-[50px] border-t border-line pt-3"
+            style={{ width: 820 - shift, gridTemplateColumns: `repeat(${3 - firstColumn}, ${CARD_WIDTH}px)` }}
+          >
+            {(['fifth', 'third'] as const).filter(visible).map((slot) => (
+              <div key={slot} style={{ gridColumn: (slot === 'fifth' ? 1 : 2) - firstColumn + 1 }}>
                 <p className="mb-1 text-xs font-semibold text-muted">{copy.titles[slot]}</p>
                 {matchup(slot)}
               </div>
@@ -332,16 +342,16 @@ export function Brackets({
         <div className="mt-4 space-y-3 min-[900px]:hidden">
           <Segmented
             label="Week"
-            value={week}
+            value={shownWeek as BracketWeek}
             onChange={onWeek}
             options={[
-              { value: '15', label: 'Week 15' },
-              { value: '16', label: 'Week 16' },
-              { value: '17', label: 'Week 17' },
-            ]}
+              { value: '15' as const, label: 'Week 15' },
+              { value: '16' as const, label: 'Week 16' },
+              { value: '17' as const, label: 'Week 17' },
+            ].filter((o) => Number(o.value) >= firstWeek)}
           />
           {(Object.keys(SLOT_WEEK) as Slot[])
-            .filter((slot) => String(SLOT_WEEK[slot]) === week)
+            .filter((slot) => String(SLOT_WEEK[slot]) === shownWeek)
             .sort((x, y) => Number(x === 'third' || x === 'fifth') - Number(y === 'third' || y === 'fifth'))
             .map((slot) => (
               <div key={slot}>
@@ -349,12 +359,12 @@ export function Brackets({
                 {matchup(slot)}
               </div>
             ))}
-          {week === '15' && (
+          {shownWeek === '15' && (
             <p className="text-sm text-muted">
               Seeds {bracket === 'playoff' ? '1 and 2' : '7 and 8'} have a bye this week.
             </p>
           )}
-          {week === '17' && announcement}
+          {shownWeek === '17' && announcement}
         </div>
         {mileLoser && (
           <p className="mt-4 rounded-lg bg-bad-soft px-3 py-2 text-sm text-bad">

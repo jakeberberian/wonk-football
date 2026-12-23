@@ -766,7 +766,7 @@ $$;
 -- league_info 'book' -> 'move'; a cap of 0 turns that part off.
 create or replace function public.book_live_lines(p_lines jsonb, p_week int) returns jsonb
 language sql stable set search_path = public, extensions as $$
-  with cfg as (
+  with cfg as materialized (
     select
       case when exists (select 1 from games where week = p_week and status <> 'upcoming') then 0
            else coalesce((select (value -> 'move' ->> 'capTwoWay')::numeric from league_info where key = 'book'), 0.06) end as cap2,
@@ -1351,6 +1351,7 @@ declare
   pin text := payload ->> 'pin';
   token text := payload ->> 'token';
   is_open boolean := false;
+  priced jsonb;
   offer jsonb;
   m text;
   chosen text;
@@ -1389,18 +1390,21 @@ begin
       select closes_at into cutoff from book_weeks where week = board.week;
       is_open := now() < cutoff and board.stamp = book_stamp();
     end if;
-    if is_open then live := book_priced_lines(board.lines, board.week); end if;
-    return jsonb_build_object(
+    -- Price the board once; the live prices and the board shown to everyone are the same lines.
+    if board.id is not null then priced := book_priced_lines(board.lines, board.week); end if;
+    if is_open then live := priced; end if;
+    -- Settle every bet once; the leaderboard, revealed bets and my bets all read this one ledger.
+    return (with ledger as materialized (select * from book_ledger())
+      select jsonb_build_object(
       'settings', settings,
       'now', now(),
       'nextWeek', book_next_week(),
       'nextClosesAt', (select closes_at from book_weeks where week = book_next_week()),
       'board', case when board.id is null then null else jsonb_build_object(
-        'id', board.id, 'week', board.week, 'lines', book_priced_lines(board.lines, board.week), 'postedAt', board.posted_at,
+        'id', board.id, 'week', board.week, 'lines', priced, 'postedAt', board.posted_at,
         'closesAt', cutoff, 'open', is_open, 'stale', board.stamp <> book_stamp()) end,
       'claimed', (select coalesce(jsonb_agg(team_id order by team_id), '[]') from book_accounts),
       'leaderboard', (
-        with ledger as materialized (select * from book_ledger())
         select jsonb_agg(jsonb_build_object(
           'teamId', t.id,
           'total', x.total, 'open', x.open, 'won', x.won, 'lost', x.lost, 'cashed', x.cashed, 'placed', x.placed) order by x.total desc, t.id)
@@ -1416,18 +1420,18 @@ begin
         ) x),
       'revealed', (
         select coalesce(jsonb_agg(book_bet_json(l.bet, l.result, l.paid) order by (l.bet).id desc), '[]')
-        from book_ledger() l where (l.bet).closes_at <= now()),
+        from ledger l where (l.bet).closes_at <= now()),
       'me', case when me is null then null else jsonb_build_object(
         'teamId', me,
         'commissioner', me = commissioner,
         'available', (settings ->> 'bankroll')::numeric
-          + (select coalesce(sum(l.paid - public.book_cost(l.bet)), 0) from book_ledger() l where (l.bet).team_id = me),
+          + (select coalesce(sum(l.paid - public.book_cost(l.bet)), 0) from ledger l where (l.bet).team_id = me),
         'bets', (select coalesce(jsonb_agg(book_bet_json(l.bet, l.result, l.paid)
                    || case when l.result = 'open'
                            then jsonb_build_object('cashout', book_cashout_offer(l.bet, live, settings, board.week))
                            else '{}'::jsonb end
                    order by (l.bet).id desc), '[]')
-                 from book_ledger() l where (l.bet).team_id = me)) end);
+                 from ledger l where (l.bet).team_id = me)) end));
   end if;
 
   -- The bracket challenge has its own functions (supabase/challenge.sql) and can be read without signing in.

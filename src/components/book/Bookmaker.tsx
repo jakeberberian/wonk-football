@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
+import { useCallback, useMemo, useState, type ReactNode } from 'react';
 import {
   describeBet,
   GAME_EXTRA_MARKETS,
@@ -45,6 +45,7 @@ import {
   StackedColumns,
   StepLines,
 } from './charts';
+import { usePolling } from '../../hooks/usePolling';
 
 interface Data {
   picks: ExposurePick[];
@@ -102,11 +103,7 @@ export function Bookmaker({
     });
   }, [act]);
 
-  useEffect(() => {
-    void load();
-    const timer = window.setInterval(() => void load(), 30_000);
-    return () => window.clearInterval(timer);
-  }, [load]);
+  usePolling(load);
 
   const limits = useMemo(() => riskLimits(state.settings), [state.settings]);
   const board = useMemo(() => state.board?.lines ?? [], [state.board]);

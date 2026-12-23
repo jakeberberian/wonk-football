@@ -1,12 +1,13 @@
 'use client';
 
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useState } from 'react';
 import type { BookState, OddsLogRow } from '../../lib/book';
 import { priceCsv, priceRows, quoteText, type PriceRow, type PriceSection } from '../../lib/prices';
 import type { Game } from '../../lib/types';
 import { Segmented, type TeamLookup } from '../ui';
 import type { Act } from './Account';
 import { easternTime } from './parts';
+import { usePolling } from '../../hooks/usePolling';
 
 const SECTIONS: Array<{ id: PriceSection; title: string }> = [
   { id: 'games', title: 'Game lines' },
@@ -39,11 +40,7 @@ export function Prices({
     }
   }, [act]);
 
-  useEffect(() => {
-    void load();
-    const timer = window.setInterval(() => void load(), 30_000);
-    return () => window.clearInterval(timer);
-  }, [load]);
+  usePolling(load);
 
   const board = state.board;
   if (!board) return null;

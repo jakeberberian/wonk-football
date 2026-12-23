@@ -1,12 +1,13 @@
 'use client';
 
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useState } from 'react';
 import { describeBet, MARKET_TITLES, type BookState, type ExposureParlays, type ExposurePick } from '../../lib/book';
 import { buildPools, parlayLegs, riskLimits, type Pool, type PoolPick } from '../../lib/bookmaker';
 import type { Game } from '../../lib/types';
 import type { TeamLookup } from '../ui';
 import { Liabilities, type Act } from './Account';
 import { bucks } from './parts';
+import { usePolling } from '../../hooks/usePolling';
 
 export type ExposureKind = 'flags' | 'market' | 'rooting';
 
@@ -27,11 +28,7 @@ function useExposure(act: Act): { data: Loaded | null; error: string } {
       setData({ picks: reply.lines ?? [], parlays: reply.parlays ?? { bets: 0, stake: 0, returns: 0, who: [] } });
     }
   }, [act]);
-  useEffect(() => {
-    void load();
-    const timer = window.setInterval(() => void load(), 30_000);
-    return () => window.clearInterval(timer);
-  }, [load]);
+  usePolling(load);
   return { data, error };
 }
 

@@ -35,6 +35,7 @@ import {
   type BetClass,
 } from '../../lib/bookmaker';
 import { bucks, easternTime } from './parts';
+import { usePolling } from '../../hooks/usePolling';
 
 export type Act = (action: string, payload?: Record<string, unknown>) => Promise<Reply>;
 
@@ -382,11 +383,7 @@ export function Liabilities({
     }
   }, [act]);
 
-  useEffect(() => {
-    void load();
-    const timer = window.setInterval(() => void load(), 30_000);
-    return () => window.clearInterval(timer);
-  }, [load]);
+  usePolling(load);
 
   const toggleBuyBack = async (key: string) => {
     const next = bought.includes(key) ? bought.filter((k) => k !== key) : [...bought, key];
@@ -567,11 +564,7 @@ export function BetFact({ act, teams, games }: { act: Act; teams: TeamLookup; ga
     }
   }, [act]);
 
-  useEffect(() => {
-    void load();
-    const timer = window.setInterval(() => void load(), 30_000);
-    return () => window.clearInterval(timer);
-  }, [load]);
+  usePolling(load);
 
   // Remember the newest bet seen, once the list is on screen.
   useEffect(() => {
@@ -844,11 +837,7 @@ export function People({
     }
   }, [act]);
 
-  useEffect(() => {
-    void load();
-    const timer = window.setInterval(() => void load(), 30_000);
-    return () => window.clearInterval(timer);
-  }, [load]);
+  usePolling(load);
 
   const reset = async (teamId: string) => {
     const reply = await act('reset', { teamId });

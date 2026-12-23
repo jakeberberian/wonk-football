@@ -7,6 +7,10 @@ import type { AdminPerson, BetFactRow, BookState, ExposureParlays, ExposurePick,
 const TOKEN_KEY = 'wonk-book-token';
 /** How often an open sportsbook checks for new lines and results. */
 const REFRESH_MS = 30_000;
+/** With no board open there is nothing to move, so a signed-in page only needs an occasional look. */
+const IDLE_REFRESH_MS = 90_000;
+/** Requests that only read. The page already has the sportsbook, so they don't ask for it again. */
+const READ_ONLY = new Set(['exposure', 'oddslog', 'betfact', 'admin']);
 
 export interface Reply {
   ok?: boolean;
@@ -73,8 +77,12 @@ export function useBook(active = true) {
     writeToken(next);
   };
 
+  const refreshedAt = useRef(0);
+  const boardOpen = useRef(true);
+
   const refresh = useCallback(async () => {
     const turn = ++latest.current;
+    refreshedAt.current = Date.now();
     const sent = currentToken();
     const reply = (await send('state', { token: sent })) as BookState & Reply;
     // A slower, older answer must not overwrite a newer one.
@@ -85,6 +93,7 @@ export function useBook(active = true) {
       setStatus('error');
     } else {
       if (sent && !reply.me) setToken(null);
+      boardOpen.current = reply.board?.open ?? false;
       setState(reply);
       setStatus('ready');
     }
@@ -97,14 +106,20 @@ export function useBook(active = true) {
     const wanted = () => activeRef.current || currentToken() !== undefined;
     if (!wanted()) return;
     void refresh();
+    // Looks twice per refresh period, so a refresh happens once the last answer is old enough.
     const tick = () => {
-      if (document.visibilityState === 'visible' && wanted()) void refresh();
+      if (document.visibilityState !== 'visible' || !wanted()) return;
+      const wait = boardOpen.current ? REFRESH_MS : IDLE_REFRESH_MS;
+      if (Date.now() - refreshedAt.current >= wait - 1_000) void refresh();
     };
-    const timer = window.setInterval(tick, REFRESH_MS);
-    document.addEventListener('visibilitychange', tick);
+    const back = () => {
+      if (document.visibilityState === 'visible' && wanted() && Date.now() - refreshedAt.current > REFRESH_MS / 2) void refresh();
+    };
+    const timer = window.setInterval(tick, REFRESH_MS / 2);
+    document.addEventListener('visibilitychange', back);
     return () => {
       window.clearInterval(timer);
-      document.removeEventListener('visibilitychange', tick);
+      document.removeEventListener('visibilitychange', back);
     };
   }, [refresh, active]);
 
@@ -113,7 +128,8 @@ export function useBook(active = true) {
       const reply = (await send(action, { ...payload, token: currentToken() })) as Reply;
       if (reply.signedOut) setToken(null);
       if (reply.token) setToken(reply.token);
-      await refresh();
+      // A request that only reads leaves the sportsbook as it was, unless the sign-in changed.
+      if (!READ_ONLY.has(action) || reply.signedOut || reply.token) await refresh();
       return reply;
     },
     [refresh],

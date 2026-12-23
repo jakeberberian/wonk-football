@@ -14,7 +14,7 @@ import type { Game } from '../../lib/types';
 import type { TeamLookup } from '../ui';
 import { PRIMARY, type Act } from './Account';
 import { riskLimits } from '../../lib/bookmaker';
-import { RiskStatus } from './Bookmaker';
+import { RiskStatus } from './RiskStatus';
 
 /** A full-screen page over the Book, for the things you open now and then. */
 export function Sheet({ id, title, onClose, children }: { id: string; title: string; onClose: () => void; children: ReactNode }) {

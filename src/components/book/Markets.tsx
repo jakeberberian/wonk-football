@@ -360,7 +360,7 @@ const ANSWERS: Record<string, string> = { yes: 'Yes', no: 'No', over: 'Over', un
 
 /** A line on a question that has one: the over/under number. */
 const hasNumber = (market: Market) => market === 'best_score' || (WEEK_NUMBERS as readonly string[]).includes(market);
-const WEEK_NUMBERS = ['week_points', 'lowest_score', 'closest_game', 'upsets', 'biggest_margin', 'highest_game', 'high_scores'] as const;
+const WEEK_NUMBERS = ['week_points', 'lowest_score', 'closest_game', 'upsets', 'biggest_margin', 'highest_game', 'high_scores', 'low_games', 'blowouts'] as const;
 const HINTS: Partial<Record<Market, string>> = {
   week_points: 'All 12 scores added together.',
   lowest_score: 'The lowest single score of the week.',
@@ -369,6 +369,8 @@ const HINTS: Partial<Record<Market, string>> = {
   biggest_margin: 'The widest gap between two teams in any game.',
   highest_game: 'The most points scored by both teams in any one game.',
   high_scores: 'How many of the week’s scores reach 150.',
+  low_games: 'The fewest points scored by both teams in any one game.',
+  blowouts: 'How many games end with the winner ahead by 30 or more.',
   semis_close: 'Both playoff semifinals end within 10 points.',
 };
 
@@ -442,6 +444,8 @@ const WEEK_QUESTIONS = [
   'biggest_margin',
   'highest_game',
   'high_scores',
+  'low_games',
+  'blowouts',
   'nailbiter',
   'semis_close',
   'loses_150',

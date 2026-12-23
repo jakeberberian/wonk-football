@@ -348,7 +348,7 @@ begin
   end if;
 
   if b.market in ('top_scorer', 'low_scorer', 'best_score', 'nailbiter', 'semis_close', 'two_hundred', 'loses_150', 'week_high',
-                  'week_points', 'lowest_score', 'closest_game', 'biggest_margin', 'highest_game', 'high_scores', 'upsets', 'h2h', 'best_loser') then
+                  'week_points', 'lowest_score', 'closest_game', 'biggest_margin', 'highest_game', 'high_scores', 'low_games', 'blowouts', 'upsets', 'h2h', 'best_loser') then
     select game_ids into ids from book_boards where id = b.board_id;
     select count(*) filter (where status <> 'final') into pending from games where id = any (ids);
     if pending > 0 then return 'open'; end if;
@@ -380,7 +380,7 @@ begin
     end if;
     -- Over or under on a number for the whole week: all the points, the lowest score,
     -- the smallest margin, or how many posted underdogs (a plus spread) won.
-    if b.market in ('week_points', 'lowest_score', 'closest_game', 'biggest_margin', 'highest_game', 'high_scores', 'upsets') then
+    if b.market in ('week_points', 'lowest_score', 'closest_game', 'biggest_margin', 'highest_game', 'high_scores', 'low_games', 'blowouts', 'upsets') then
       mine := case b.market
         when 'week_points' then (select sum(x.score_a + x.score_b) from games x where x.id = any (ids))
         when 'lowest_score' then worst
@@ -389,6 +389,8 @@ begin
         when 'highest_game' then (select max(x.score_a + x.score_b) from games x where x.id = any (ids))
         when 'high_scores' then (select count(*) from games x cross join lateral (values (x.score_a), (x.score_b)) s (pts)
                                  where x.id = any (ids) and s.pts >= 150)
+        when 'low_games' then (select min(x.score_a + x.score_b) from games x where x.id = any (ids))
+        when 'blowouts' then (select count(*) from games x where x.id = any (ids) and abs(x.score_a - x.score_b) >= 30)
         else (select count(*) from games x, book_boards bd
               where bd.id = b.board_id and x.id = any (ids)
                 and exists (select 1 from jsonb_array_elements(bd.lines) e
@@ -714,7 +716,7 @@ begin
          or not exists (select 1 from teams where id = split_part(pick, '|', 1)) then
         return jsonb_build_object('error', 'An exact-finish line is malformed.');
       end if;
-    elsif m in ('best_score', 'week_points', 'lowest_score', 'closest_game', 'biggest_margin', 'highest_game', 'high_scores', 'upsets') then
+    elsif m in ('best_score', 'week_points', 'lowest_score', 'closest_game', 'biggest_margin', 'highest_game', 'high_scores', 'low_games', 'blowouts', 'upsets') then
       if gid is not null or line is null or abs(line - trunc(line)) <> 0.5
          or not (pick in ('over', 'under')
                  or (m in ('best_score', 'week_points', 'lowest_score') and pick ~ '^(over|under)[|]-?[0-9]+([.][0-9]+)?$'
@@ -794,7 +796,7 @@ language sql stable set search_path = public, extensions as $$
       and (b.week = p_week or b.market not in ('moneyline', 'spread', 'total', 'top_scorer', 'low_scorer',
                                                'best_score', 'nailbiter', 'semis_close', 'two_hundred', 'loses_150', 'week_high',
                                                'team_total', 'alt_spread', 'alt_total', 'margin', 'week_points',
-                                               'lowest_score', 'closest_game', 'biggest_margin', 'highest_game', 'high_scores', 'upsets', 'h2h', 'best_loser'))
+                                               'lowest_score', 'closest_game', 'biggest_margin', 'highest_game', 'high_scores', 'low_games', 'blowouts', 'upsets', 'h2h', 'best_loser'))
       and public.book_result(b) = 'open'
     group by l.o
   ),
@@ -890,7 +892,7 @@ declare
   wait numeric := coalesce((cfg ->> 'minAgeMinutes')::numeric, 5);
   weekly constant text[] := array['moneyline', 'spread', 'total', 'top_scorer', 'low_scorer', 'best_score',
                                   'nailbiter', 'semis_close', 'two_hundred', 'loses_150', 'week_high', 'team_total', 'alt_spread',
-                                  'alt_total', 'margin', 'week_points', 'lowest_score', 'closest_game', 'biggest_margin', 'highest_game', 'high_scores', 'upsets', 'h2h',
+                                  'alt_total', 'margin', 'week_points', 'lowest_score', 'closest_game', 'biggest_margin', 'highest_game', 'high_scores', 'low_games', 'blowouts', 'upsets', 'h2h',
                                   'best_loser'];
   positions jsonb;
   pos jsonb;
@@ -1079,7 +1081,7 @@ begin
         and (b.week = p_week or b.market not in ('moneyline', 'spread', 'total', 'top_scorer', 'low_scorer',
                                                  'best_score', 'nailbiter', 'semis_close', 'two_hundred', 'loses_150', 'week_high',
                                                  'team_total', 'alt_spread', 'alt_total', 'margin', 'week_points',
-                                                 'lowest_score', 'closest_game', 'biggest_margin', 'highest_game', 'high_scores', 'upsets', 'h2h', 'best_loser'))
+                                                 'lowest_score', 'closest_game', 'biggest_margin', 'highest_game', 'high_scores', 'low_games', 'blowouts', 'upsets', 'h2h', 'best_loser'))
         and book_result(b) = 'open'
     ),
     gh as (
@@ -1116,7 +1118,7 @@ begin
       select x.*,
         case when core then cap_core else cap_prop end as cap,
         case when m in ('moneyline', 'spread', 'total') then stake_core
-             when m in ('top_scorer', 'low_scorer', 'best_score', 'nailbiter', 'semis_close', 'two_hundred', 'loses_150', 'week_high', 'team_total', 'alt_spread', 'alt_total', 'margin', 'week_points', 'lowest_score', 'closest_game', 'biggest_margin', 'highest_game', 'high_scores', 'upsets', 'h2h', 'best_loser') then stake_prop
+             when m in ('top_scorer', 'low_scorer', 'best_score', 'nailbiter', 'semis_close', 'two_hundred', 'loses_150', 'week_high', 'team_total', 'alt_spread', 'alt_total', 'margin', 'week_points', 'lowest_score', 'closest_game', 'biggest_margin', 'highest_game', 'high_scores', 'low_games', 'blowouts', 'upsets', 'h2h', 'best_loser') then stake_prop
              else stake_fut end as stake_cap
       from x
     ),
@@ -1130,7 +1132,7 @@ begin
          or coalesce((rk -> 'holdGames') @> to_jsonb(e ->> 'gameId'), false)
          or (coalesce((rk -> 'holdGames') @> '"week"'::jsonb, false) and (e ->> 'gameId') is null
              and m in ('top_scorer', 'low_scorer', 'best_score', 'nailbiter', 'semis_close', 'two_hundred', 'loses_150',
-                       'week_high', 'week_points', 'lowest_score', 'closest_game', 'biggest_margin', 'highest_game', 'high_scores', 'upsets', 'h2h', 'best_loser'))) as held,
+                       'week_high', 'week_points', 'lowest_score', 'closest_game', 'biggest_margin', 'highest_game', 'high_scores', 'low_games', 'blowouts', 'upsets', 'h2h', 'best_loser'))) as held,
         coalesce((rk -> 'release') @> to_jsonb(k), false) as released
       from y
     ),
@@ -1194,7 +1196,7 @@ language sql stable set search_path = public, extensions as $$
     case when cfg.on_ and (e ->> 'suspended') is null and (e ->> 'price')::int <= 1000
            and (e ->> 'market') in ('moneyline', 'spread', 'total', 'team_total', 'alt_spread', 'alt_total', 'margin',
              'top_scorer', 'low_scorer', 'best_score', 'nailbiter', 'semis_close', 'two_hundred', 'loses_150',
-             'week_high', 'week_points', 'lowest_score', 'closest_game', 'biggest_margin', 'highest_game', 'high_scores', 'upsets', 'h2h', 'best_loser')
+             'week_high', 'week_points', 'lowest_score', 'closest_game', 'biggest_margin', 'highest_game', 'high_scores', 'low_games', 'blowouts', 'upsets', 'h2h', 'best_loser')
       then e || jsonb_build_object(
         'boostPrice', public.book_boost_price((e ->> 'price')::int, cfg.pct),
         'boostPct', cfg.pct, 'boostMax', cfg.max_stake)
@@ -1641,7 +1643,7 @@ begin
            where jsonb_typeof(e) <> 'string'
               or split_part(e #>> '{}', ':', 1) in ('moneyline', 'spread', 'total', 'top_scorer', 'low_scorer',
                    'best_score', 'nailbiter', 'semis_close', 'two_hundred', 'loses_150', 'week_high', 'parlay', 'team_total', 'alt_spread',
-                   'alt_total', 'margin', 'week_points', 'lowest_score', 'closest_game', 'biggest_margin', 'highest_game', 'high_scores', 'upsets', 'h2h', 'best_loser', '')) then
+                   'alt_total', 'margin', 'week_points', 'lowest_score', 'closest_game', 'biggest_margin', 'highest_game', 'high_scores', 'low_games', 'blowouts', 'upsets', 'h2h', 'best_loser', '')) then
         return jsonb_build_object('error', 'Only season-long lines can be listed.');
       end if;
     end if;
@@ -1875,7 +1877,7 @@ begin
 
     stake := (payload ->> 'stake')::numeric;
     cap := case when m in ('moneyline', 'spread', 'total') then (settings ->> 'maxStake')::int
-                when m in ('top_scorer', 'low_scorer', 'best_score', 'nailbiter', 'semis_close', 'two_hundred', 'loses_150', 'week_high', 'team_total', 'alt_spread', 'alt_total', 'margin', 'week_points', 'lowest_score', 'closest_game', 'biggest_margin', 'highest_game', 'high_scores', 'upsets', 'h2h', 'best_loser') then (settings ->> 'maxPropStake')::int
+                when m in ('top_scorer', 'low_scorer', 'best_score', 'nailbiter', 'semis_close', 'two_hundred', 'loses_150', 'week_high', 'team_total', 'alt_spread', 'alt_total', 'margin', 'week_points', 'lowest_score', 'closest_game', 'biggest_margin', 'highest_game', 'high_scores', 'low_games', 'blowouts', 'upsets', 'h2h', 'best_loser') then (settings ->> 'maxPropStake')::int
                 else coalesce((settings ->> 'maxFutureStake')::int, 250) end;
     -- The boost token: one bet a week, up to its own small limit, at the boosted price.
     perbet := cap;
@@ -1911,7 +1913,7 @@ begin
         then b.market = m and split_part(b.pick, '|', 1) = split_part(chosen, '|', 1)
       -- Both sides of a yes/no or over/under question share one limit.
       when m in ('best_score', 'nailbiter', 'semis_close', 'two_hundred', 'loses_150', 'week_high', 'week_points', 'lowest_score',
-                 'closest_game', 'biggest_margin', 'highest_game', 'high_scores', 'upsets')
+                 'closest_game', 'biggest_margin', 'highest_game', 'high_scores', 'low_games', 'blowouts', 'upsets')
         then b.market = m and b.week = board.week
       when m = 'season_high' then b.market = m and b.line = (offer ->> 'line')::numeric
       when m in ('cut_on_points', 'eight_wins_out', 'top_seed_title', 'low_seed_title', 'no_bye_final')

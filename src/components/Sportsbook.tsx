@@ -13,11 +13,12 @@ import { Commissioner } from './book/Commissioner';
 import { Featured } from './book/Featured';
 import { BoostBanner, FreeParlayBanner, FuturesBoard, GameLinesBoard, PropsBoard } from './book/Markets';
 import { easternTime, type Counter } from './book/parts';
-import { Leaders, MyBets } from './book/Records';
+import { LeaderStrip } from './book/LeaderStrip';
+import { MyBets } from './book/Records';
 import { Slip, type Pick } from './book/Slip';
 import { Heading, Section, Segmented, type TeamLookup } from './ui';
 
-type View = 'games' | 'props' | 'futures' | 'mine' | 'leaders' | 'manager';
+type View = 'games' | 'props' | 'futures' | 'mine' | 'manager';
 type LinesView = 'games' | 'props' | 'futures';
 const isLines = (v: View): v is LinesView => v === 'games' || v === 'props' || v === 'futures';
 
@@ -389,7 +390,6 @@ export function Sportsbook({
         options={[
           { value: 'lines' as const, label: 'Lines' },
           ...(looking ? [] : [{ value: 'mine' as const, label: 'My Bets' }]),
-          { value: 'leaders' as const, label: 'Leaders' },
           ...(banker
             ? [{ value: 'manager' as const, label: state && needsLines(state) ? 'Commissioner •' : 'Commissioner' }]
             : []),
@@ -411,6 +411,8 @@ export function Sportsbook({
           ]}
         />
       )}
+
+      {isLines(view) && state && <LeaderStrip state={state} games={games} teams={teams} />}
 
       {view === 'games' && posted?.open && (
         <Featured
@@ -441,8 +443,6 @@ export function Sportsbook({
           onToast={onToast}
         />
       )}
-      {view === 'leaders' &&
-        (state ? <Leaders state={state} games={games} teams={teams} /> : <p className="text-sm">No standings to show.</p>)}
 
       <details className="border-t border-line pt-2">
         <summary className="min-h-10 py-2 text-sm font-semibold text-muted">House rules</summary>

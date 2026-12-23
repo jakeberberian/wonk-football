@@ -30,6 +30,8 @@ import type { Game } from './types';
 export const LONGEST_LOPSIDED_UNDERDOG = 2_000;
 /** A game within this many points counts as a nail-biter. Also in book.sql. */
 export const NAILBITER_MARGIN = 5;
+/** A game decided by at least this many points is a blowout. */
+export const BLOWOUT_MARGIN = 30;
 /** Both semifinals decided by less than this many points. Also in book.sql. */
 export const SEMIS_CLOSE_MARGIN = 10;
 /** Draws used for the one-week props. */
@@ -57,6 +59,8 @@ export const WEEK_MARKETS = [
   'biggest_margin',
   'highest_game',
   'high_scores',
+  'low_games',
+  'blowouts',
   'semis_close',
 ] as const;
 /** "Pick a team" futures, plus the exact title matchup. */
@@ -135,6 +139,8 @@ export const MARKET_TITLES: Record<Market, string> = {
   biggest_margin: 'Biggest blowout of the week (points apart)',
   highest_game: 'Highest-scoring game of the week (both teams added)',
   high_scores: `Teams that score ${BIG_LOSS} or more`,
+  low_games: 'Lowest-scoring game of the week (both teams added)',
+  blowouts: `Games decided by ${BLOWOUT_MARGIN} or more`,
   semis_close: `Both semifinals decided by under ${SEMIS_CLOSE_MARGIN} points`,
   season_wins: 'Regular-season wins',
   season_rank: 'Final standing',
@@ -554,6 +560,9 @@ export interface WeekOutlook {
   blowout: { line: number; over: number };
   bigGame: { line: number; over: number };
   highs: { line: number; over: number };
+  /** The fewest points in any one game, and how many games are decided by BLOWOUT_MARGIN or more. */
+  lowGame: { line: number; over: number };
+  routs: { line: number; over: number };
   /** Both semifinals under SEMIS_CLOSE_MARGIN, or null when this week has no pair of semifinals. */
   semisClose: number | null;
 }
@@ -608,6 +617,8 @@ export function simulateWeek(
   const blow = new Float64Array(draws);
   const duel = new Float64Array(draws);
   const highs = new Float64Array(draws);
+  const poor = new Float64Array(draws);
+  const rout = new Float64Array(draws);
   const semis = games.flatMap((g, k) => (g.slot === 'playoff-s1' || g.slot === 'playoff-s2' ? [k] : []));
   let semisTight = 0;
   const score = new Float64Array(sides.length);
@@ -640,10 +651,14 @@ export function simulateWeek(
     let widest = 0;
     let richest = 0;
     let many = 0;
+    let leanest = Infinity;
+    let routs = 0;
     for (let i = 0; i < sides.length; i += 2) {
       const apart = Math.abs(score[i] - score[i + 1]);
       widest = Math.max(widest, apart);
       richest = Math.max(richest, score[i] + score[i + 1]);
+      leanest = Math.min(leanest, score[i] + score[i + 1]);
+      if (apart >= BLOWOUT_MARGIN) routs++;
       if (score[i] >= BIG_LOSS) many++;
       if (score[i + 1] >= BIG_LOSS) many++;
       if (apart < NAILBITER_MARGIN) tight = true;
@@ -661,6 +676,8 @@ export function simulateWeek(
     blow[d] = widest;
     duel[d] = richest;
     highs[d] = many;
+    poor[d] = leanest;
+    rout[d] = routs;
     if (semis.length === 2 && semis.every((k) => Math.abs(score[2 * k] - score[2 * k + 1]) < SEMIS_CLOSE_MARGIN)) semisTight++;
     if (tight) close++;
     if (hardLuck) bigLoss++;
@@ -672,6 +689,7 @@ export function simulateWeek(
   upset.sort();
   blow.sort();
   duel.sort();
+  poor.sort();
   // A count is whole, so pick the half point that splits the draws closest to even.
   const countLine = (counts: Float64Array, most: number): { line: number; over: number } => {
     let line = 0.5;
@@ -714,6 +732,8 @@ export function simulateWeek(
     blowout: medianLine(blow),
     bigGame: medianLine(duel),
     highs: countLine(highs, sides.length),
+    lowGame: medianLine(poor),
+    routs: countLine(rout, games.length),
     semisClose: semis.length === 2 ? semisTight / draws : null,
   };
 }
@@ -900,6 +920,8 @@ export function buildBoard(
     lines.push(...twoWay('biggest_margin', ['over', 'under'], outlook.blowout.over, outlook.blowout.line));
     lines.push(...twoWay('highest_game', ['over', 'under'], outlook.bigGame.over, outlook.bigGame.line));
     lines.push(...twoWay('high_scores', ['over', 'under'], outlook.highs.over, outlook.highs.line));
+    lines.push(...twoWay('low_games', ['over', 'under'], outlook.lowGame.over, outlook.lowGame.line));
+    lines.push(...twoWay('blowouts', ['over', 'under'], outlook.routs.over, outlook.routs.line));
     if (outlook.semisClose !== null) lines.push(...twoWay('semis_close', ['yes', 'no'], outlook.semisClose, null));
     // So far, the average of the model and how often it has really happened.
     const bigLoss = (outlook.bigLoss + (past.bigLossWeeks + 1) / (past.weeks + 2)) / 2;
@@ -1333,6 +1355,8 @@ export function describeBet(
     case 'biggest_margin':
     case 'highest_game':
     case 'high_scores':
+    case 'low_games':
+    case 'blowouts':
       return { title: `${side} ${bet.line}`, detail: `Week ${week} · ${title}` };
     case 'team_total': {
       const [team, way] = bet.pick.split('|');

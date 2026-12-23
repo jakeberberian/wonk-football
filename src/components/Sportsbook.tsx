@@ -9,7 +9,8 @@ import type { ChallengeState } from '../lib/challenge';
 import type { GameModel, SimulationResult, TeamRecord } from '../lib/simulator';
 import type { Game, Side, TeamInfo } from '../lib/types';
 import { needsLines, SignIn, Wallet, type Act } from './book/Account';
-import { BetManager } from './book/BetManager';
+import { Commissioner } from './book/Commissioner';
+import { Featured } from './book/Featured';
 import { BoostBanner, FreeParlayBanner, FuturesBoard, GameLinesBoard, PropsBoard } from './book/Markets';
 import { easternTime, type Counter } from './book/parts';
 import { Leaders, MyBets } from './book/Records';
@@ -32,6 +33,7 @@ export function Sportsbook({
   teamList,
   myTeamId,
   rosterAsOf,
+  rosterSavedAt,
   book,
   guest,
   onGuest,
@@ -54,6 +56,7 @@ export function Sportsbook({
   myTeamId: string | null;
   /** The day the roster read behind the prices was made, e.g. "2026-12-01". */
   rosterAsOf?: string | null;
+  rosterSavedAt?: string | null;
   book: ReturnType<typeof useBook>;
   /** Looking at the lines without a team or PIN. */
   guest: boolean;
@@ -388,7 +391,7 @@ export function Sportsbook({
           ...(looking ? [] : [{ value: 'mine' as const, label: 'My Bets' }]),
           { value: 'leaders' as const, label: 'Leaders' },
           ...(banker
-            ? [{ value: 'manager' as const, label: state && needsLines(state) ? 'Book •' : 'Book' }]
+            ? [{ value: 'manager' as const, label: state && needsLines(state) ? 'Commissioner •' : 'Commissioner' }]
             : []),
         ]}
       />
@@ -410,44 +413,32 @@ export function Sportsbook({
       )}
 
       {view === 'games' && posted?.open && (
-        <div className="space-y-2">
-          {featured.length > 0 && (
-            <div>
-              <p className="pb-1 text-sm text-muted">Ready-made parlays</p>
-              <div className="flex flex-wrap gap-2">
-                {featured.map((p) => {
-                  const on = slipPicks.length === p.keys.length && p.keys.every((key) => slipPicks.some((x) => x.line.key === key));
-                  return (
-                    <button
-                      key={p.id}
-                      type="button"
-                      data-featured={p.id}
-                      aria-pressed={on}
-                      onClick={() => pickFeatured(p)}
-                      className={`min-h-10 rounded-full px-3 text-sm font-semibold ${on ? 'bg-accent text-page' : 'bg-raised text-ink'}`}
-                    >
-                      {p.title} <span className="tabular-nums">{formatPrice(p.price)}</span>
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-          )}
-        </div>
+        <Featured
+          cards={featured}
+          lines={posted.lines}
+          week={posted.week}
+          games={games}
+          teams={teams}
+          selected={(p) => slipPicks.length === p.keys.length && p.keys.every((key) => slipPicks.some((x) => x.line.key === key))}
+          onPick={pickFeatured}
+        />
       )}
       {(view === 'games' || view === 'props' || view === 'futures') && board()}
       {view === 'mine' &&
         (state ? <MyBets state={state} games={games} teams={teams} act={act} /> : <p className="text-sm">No bets to show.</p>)}
       {view === 'manager' && state && (
-        <BetManager
+        <Commissioner
           state={state}
           games={games}
           teams={teams}
+          teamList={teamList}
           act={act}
           onPost={post}
           canPrice={localBoard !== null}
           changes={changes}
           rosterAsOf={rosterAsOf ?? null}
+          rosterSavedAt={rosterSavedAt ?? null}
+          onToast={onToast}
         />
       )}
       {view === 'leaders' &&

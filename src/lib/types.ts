@@ -98,6 +98,8 @@ export interface Trade {
 export interface RosterOutlook {
   /** The day the rosters were read, e.g. "2026-12-01". */
   asOf: string;
+  /** When the rosters were last edited in the app, as a timestamp. */
+  savedAt?: string;
   /** How much of a team's baseline comes from its scores. The rest is its roster. */
   historyWeight: number;
   /**

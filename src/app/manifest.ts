@@ -5,7 +5,7 @@ export default function manifest(): MetadataRoute.Manifest {
   return {
     name: 'Wonk Football League',
     short_name: 'Wonk',
-    description: 'Playoff odds, trades and the Wonk Sportsbook.',
+    description: 'Playoff odds, research and the Wonk Book.',
     start_url: '/',
     display: 'standalone',
     background_color: '#0d1b3e',

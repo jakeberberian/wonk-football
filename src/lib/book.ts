@@ -1212,18 +1212,22 @@ export const parlayRoom = (bets: readonly Bet[], week: number, settings: BookSet
         .reduce((sum, b) => sum + b.stake, 0),
   );
 
-/** A ready-made parlay: the line keys to put on the slip in one tap. */
+/** A ready-made parlay: the line keys to put on the slip in one tap, with the words for its card. */
 export interface FeaturedParlay {
   id: string;
   title: string;
+  /** One line under the title. */
+  tagline: string;
+  emoji: string;
+  /** Which colour the card wears. */
+  tone: 'in' | 'bad' | 'bye' | 'accent' | 'plain';
   keys: string[];
 }
 
 /**
- * Parlays built from the posted game lines, one leg per matchup and never more than the parlay limit:
- * the underdogs to win, the underdogs to cover, the favourites to win, the overs and the unders.
- * Lines this person can't take (their own game) and lines the book has taken down are left out, and
- * a parlay with fewer than the minimum legs isn't offered. Pick'em games have no underdog or favourite.
+ * Themed parlays built from the posted game lines, one leg per matchup and never more than the parlay limit.
+ * Lines this person can't take (their own game) and lines the book has taken down are left out, and a card
+ * with fewer than the minimum legs isn't offered. Pick'em games have no underdog or favourite.
  */
 export function featuredParlays(
   lines: readonly BoardLine[],
@@ -1232,21 +1236,58 @@ export function featuredParlays(
   const open = lines.filter((l) => l.gameId !== null && !l.suspended && blocked(l) === null);
   const of = (market: Market, keep: (l: BoardLine) => boolean) => open.filter((l) => l.market === market && keep(l));
   /** At most one line per matchup, the best by `rank`, then the best few across matchups. */
-  const build = (id: string, noun: string, candidates: BoardLine[], rank: (l: BoardLine) => number): FeaturedParlay | null => {
+  const pick = (candidates: BoardLine[], rank: (l: BoardLine) => number, max: number = PARLAY.maxLegs): BoardLine[] => {
     const best = new Map<string, BoardLine>();
     for (const line of candidates) {
       const seen = best.get(line.gameId as string);
       if (!seen || rank(line) > rank(seen)) best.set(line.gameId as string, line);
     }
-    const legs = [...best.values()].sort((a, b) => rank(b) - rank(a) || a.key.localeCompare(b.key)).slice(0, PARLAY.maxLegs);
-    return legs.length >= PARLAY.minLegs ? { id, title: `${legs.length} ${noun}`, keys: legs.map((l) => l.key) } : null;
+    return [...best.values()].sort((a, b) => rank(b) - rank(a) || a.key.localeCompare(b.key)).slice(0, max);
   };
+  const card = (
+    id: string,
+    title: string,
+    tagline: string,
+    emoji: string,
+    tone: FeaturedParlay['tone'],
+    legs: BoardLine[],
+  ): FeaturedParlay | null =>
+    legs.length >= PARLAY.minLegs ? { id, title, tagline, emoji, tone, keys: legs.map((l) => l.key) } : null;
+
+  // The mixtape takes one of each kind from four different matchups.
+  const mixtape = (): BoardLine[] => {
+    const used = new Set<string>();
+    const out: BoardLine[] = [];
+    const take = (candidates: BoardLine[], rank: (l: BoardLine) => number) => {
+      const choice = candidates.filter((l) => !used.has(l.gameId as string)).sort((a, b) => rank(b) - rank(a) || a.key.localeCompare(b.key))[0];
+      if (choice) {
+        used.add(choice.gameId as string);
+        out.push(choice);
+      }
+    };
+    take(of('moneyline', (l) => l.price <= -130), (l) => -l.price);
+    take(of('moneyline', (l) => l.price > 0), (l) => l.price);
+    take(of('total', (l) => l.pick === 'over'), (l) => l.line ?? 0);
+    take(of('total', (l) => l.pick === 'under'), (l) => -(l.line ?? 0));
+    return out;
+  };
+
   return [
-    build('dogs', 'underdogs', of('moneyline', (l) => l.price > 0), (l) => l.price),
-    build('dogs-cover', 'underdogs cover', of('spread', (l) => (l.line ?? 0) > 0), (l) => l.line ?? 0),
-    build('favorites', 'favorites', of('moneyline', (l) => l.price <= -130), (l) => -l.price),
-    build('overs', 'overs', of('total', (l) => l.pick === 'over'), (l) => l.line ?? 0),
-    build('unders', 'unders', of('total', (l) => l.pick === 'under'), (l) => -(l.line ?? 0)),
+    card('favorites', 'All favorites', 'Chalk all the way', '👑', 'in', pick(of('moneyline', (l) => l.price <= -130), (l) => -l.price)),
+    card('dogs', 'Dog pack', 'Underdogs to win outright', '🐶', 'bad', pick(of('moneyline', (l) => l.price > 0), (l) => l.price)),
+    card('shootout', 'Shootout', 'Every game goes over', '🎆', 'bye', pick(of('total', (l) => l.pick === 'over'), (l) => l.line ?? 0)),
+    card('grind', 'Defensive grind', 'Every game stays under', '🧱', 'accent', pick(of('total', (l) => l.pick === 'under'), (l) => -(l.line ?? 0))),
+    card('dogs-cover', 'Plus the points', 'Underdogs that keep it close', '➕', 'plain', pick(of('spread', (l) => (l.line ?? 0) > 0), (l) => l.line ?? 0)),
+    card('cover-charge', 'Cover charge', 'Favorites that win by enough', '💸', 'in', pick(of('spread', (l) => (l.line ?? 0) < 0), (l) => -(l.line ?? 0))),
+    card(
+      'coin-flips',
+      'Coin flips',
+      'The closest calls on the board',
+      '🪙',
+      'bye',
+      pick(of('moneyline', (l) => Math.abs(l.price) <= 125), (l) => -Math.abs(l.price + (l.price > 0 ? -100 : 100)) + l.price / 10_000, 4),
+    ),
+    card('mixtape', 'The mixtape', 'A favorite, a dog, an over and an under', '🎧', 'accent', mixtape()),
   ].filter((p): p is FeaturedParlay => p !== null);
 }
 

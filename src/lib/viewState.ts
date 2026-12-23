@@ -5,13 +5,13 @@
  */
 import { BRACKET_IDS, type BracketId } from './bracketShape';
 
-export const TAB_IDS = ['picks', 'path', 'bracket', 'odds', 'league'] as const;
+export const TAB_IDS = ['picks', 'path', 'bracket', 'odds', 'research'] as const;
 export type TabId = (typeof TAB_IDS)[number];
 
-export const LEAGUE_VIEWS = ['money', 'season', 'trades'] as const;
-export type LeagueView = (typeof LEAGUE_VIEWS)[number];
+export const RESEARCH_VIEWS = ['power', 'luck', 'scoring', 'results'] as const;
+export type ResearchView = (typeof RESEARCH_VIEWS)[number];
 
-export const PLAYOFF_VIEWS = ['challenge', 'bracket', 'odds'] as const;
+export const PLAYOFF_VIEWS = ['challenge', 'bracket', 'odds', 'money'] as const;
 export type PlayoffView = (typeof PLAYOFF_VIEWS)[number];
 
 export const BRACKET_WEEKS = ['15', '16', '17'] as const;
@@ -25,8 +25,8 @@ export interface ViewState {
   bracketWeek: BracketWeek;
   /** Which part of the Playoffs tab is open. */
   playoffs: PlayoffView;
-  league: LeagueView;
-  /** Week shown under League results. Null means the latest. */
+  research: ResearchView;
+  /** Week shown under Research results. Null means the latest. */
   resultsWeek: number | null;
 }
 
@@ -36,7 +36,7 @@ export const DEFAULT_VIEW: ViewState = {
   bracket: 'playoff',
   bracketWeek: '15',
   playoffs: 'challenge',
-  league: 'money',
+  research: 'power',
   resultsWeek: null,
 };
 
@@ -61,9 +61,9 @@ export function formatHash(view: ViewState): string {
   const parts: string[] = [view.tab];
   if (view.tab === 'path' && view.pathTeam) parts.push(view.pathTeam);
   if (view.tab === 'bracket') parts.push(view.bracket, view.bracketWeek, view.playoffs);
-  if (view.tab === 'league') {
-    parts.push(view.league);
-    if (view.league === 'season' && view.resultsWeek !== null) parts.push(String(view.resultsWeek));
+  if (view.tab === 'research') {
+    parts.push(view.research);
+    if (view.research === 'results' && view.resultsWeek !== null) parts.push(String(view.resultsWeek));
   }
   return parts.join('/');
 }
@@ -71,6 +71,12 @@ export function formatHash(view: ViewState): string {
 /** Reads an address back. Parts it doesn't mention keep their current value. */
 export function parseHash(hash: string, current: ViewState, teamIds: readonly string[]): ViewState {
   const [first, second, third, fourth] = hash.replace(/^#/, '').split('/');
+  // Links to the old League tab: Money moved into the playoffs, the rest into Research.
+  if (first === 'league') {
+    return second === 'money'
+      ? { ...current, tab: 'bracket', playoffs: 'money' }
+      : { ...current, tab: 'research', research: second === 'season' ? 'luck' : current.research };
+  }
   const tab = oneOf(TAB_IDS, first) ?? 'picks';
   const next: ViewState = { ...current, tab };
   if (tab === 'path' && second && teamIds.includes(second)) next.pathTeam = second;
@@ -79,9 +85,9 @@ export function parseHash(hash: string, current: ViewState, teamIds: readonly st
     next.bracketWeek = oneOf(BRACKET_WEEKS, third) ?? current.bracketWeek;
     next.playoffs = oneOf(PLAYOFF_VIEWS, fourth) ?? current.playoffs;
   }
-  if (tab === 'league') {
-    next.league = oneOf(LEAGUE_VIEWS, second) ?? current.league;
-    if (next.league === 'season') {
+  if (tab === 'research') {
+    next.research = oneOf(RESEARCH_VIEWS, second) ?? current.research;
+    if (next.research === 'results') {
       const week = Number(third);
       next.resultsWeek = Number.isInteger(week) && week >= 1 && week <= 17 ? week : null;
     }

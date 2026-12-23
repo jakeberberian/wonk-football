@@ -53,39 +53,19 @@ The consolation bracket seeds 7th to 12th the same way. Its `fifth` game is the
 
 ## Week-end playbook
 
-Run this once a week's games are final (Monday night or Tuesday). Steps 1 to 3 are the
-only database edits. The rest of the site moves on by itself.
+Run this once a week's games are final (Monday night or Tuesday). From a phone:
 
-1. **Final scores.** In `games`, set `status` = `final`, the two scores, and `done_a` and
-   `done_b` = 10 for that week's games.
-2. **Label.** In `league_info`, set `updated_label` to `"Through Week N"` (keep the quotes).
-3. **Next week's games (playoffs only).** Run `supabase/advance_week.sql` in the SQL editor
-   after changing the 16 on its second line to the week you are creating (16, then 17). It
-   builds the matchups from the results, ties going to the better seed, and adds only games
-   that are missing. Check the list it returns against Yahoo.
-4. **Rosters, Wednesday after waivers.** Do the weekly roster update above.
-5. **Post the lines.** Sportsbook, Book, Lines, Post. Betting closes Thursday 8:15 PM ET
-   (`book_weeks`). Re-post after the roster update if you posted earlier.
-6. **Spot check.** Book, Leaders: the week's bets are settled and nothing is left open that
-   should have settled. Playoffs, Challenge: the new points look right.
-
-What moves on by itself once step 1 is done:
-
-- Bets settle from the scores, and the leaderboard and balances follow.
-- The bracket challenge scores each round. Picks are hidden until the lock, then shown.
-- The bracket marks finished games as final and locks them. The picks and sim tools only fill
-  games still to play, and the odds and rooting guide count only what is left.
-- The Playoffs page opens on the first week with a game still to play, and matchup scouting
-  lists only games still to play.
-- The sportsbook prices the next week that has games to play.
-- Markets that would repeat another price drop off the board once four teams are left.
-- One result, one price: a champion, consolation or last-place pick takes its game's moneyline,
-  and two semifinal winners on the parlay slip become the exact title matchup bet.
-- The Wonk Bracket winner market is priced from the locked challenge entries when the banker's
-  page builds the board. Nothing to enter. It settles after the 14th bracket game is final:
-  most points, then the closest guess at the title game's total; an exact tie for first is a push.
-
-Still manual: the roster update (step 4), posting lines (step 5), and a note to the league.
+1. **Final scores and Close week.** Wonk Book, Commissioner, Settings. Type the final scores
+   for the week and save them, then tap **Close Week N**. That labels the site "Through Week N"
+   and, after Weeks 15 and 16, builds the next round's games (ties go to the better seed).
+   It refuses until every game is final. (`supabase/advance_week.sql` does the same by hand.)
+2. **Rosters, Wednesday after waivers.** Commissioner, Rosters: zero out an injured player,
+   add a pickup with his projection, or nudge a team with the manual +/- (see below).
+3. **Post the lines.** Commissioner, Lines. The freshness card says how old the lines are,
+   whether rosters changed since, and what a re-post would move. Betting closes Thursday
+   8:15 PM ET (`book_weeks`).
+4. **Spot check.** Commissioner, Ledger: filter Open to see nothing is left that should have
+   settled. Playoffs, Challenge: the new points look right.
 
 ## Trade grades
 
@@ -235,29 +215,40 @@ commissioner's PIN, delete that row in `book_accounts`.
 
 ## Weekly roster update
 
-Projections count who each team has, who is on a bye and who is hurt. Redo this
-each week after waivers:
+Projections count who each team has, who is on a bye and who is hurt.
 
-1. In Yahoo, copy the whole **Starting Rosters** page into a file such as
-   `rosters.local.txt` (files named `*.local.*` stay out of Git).
+**From the app.** Commissioner, Rosters stores every team's players with a projection for
+each remaining week. Zero a player to rule him out and the next best at that spot steps in;
+add or remove players; use the manual +/- for anything else. Saving moves that team's
+expected scores and the lines pick them up on the next post. Player names live only in the
+private `roster_players` table, which only the commissioner can read. They are never in the
+repo and never reach the league.
+
+**Refreshing everything from Yahoo (about once a week).** Redo this after waivers:
+
+1. In Yahoo, copy the whole **Rosters** page, bench included, into a file such as
+   `rosters.local.txt` (files named `*.local.*` stay out of Git). The Starting Rosters page
+   has no bench, so bench players would have no projection.
 2. Save the league feed as `league.local.json`, and download
    `stats_player_week_<season>.csv`, the same file for last season,
    `stats_team_week_<season>.csv` and `games.csv` from the
    [nflverse-data releases](https://github.com/nflverse/nflverse-data/releases)
    into one folder.
 3. Run `python3 scripts/project_rosters.py rosters.local.txt league.local.json <folder> 2026 <week> <today> outlook.local.json`,
-   where `<week>` is the week the injury tags are about.
-4. Run the `outlook.local.sql` it writes against the database.
+   where `<week>` is the week the injury tags are about. It writes `outlook.local.sql`
+   (team strengths) and `outlook.local.roster.sql` (the stored players and their projections).
+4. Run both files against the database.
 
 Skip it and the site keeps using the last upload. With no upload at all,
-projections use season scoring only. Future weeks differ only where a bye, an
-injury tag or a posted game total says so.
+projections use season scoring only.
 
 ## Visitor counts
 
-Vercel Web Analytics, with no cookies. Turn it on once under **Analytics** in the
-Vercel project, then redeploy. Each screen is counted as its own page (for
-example `/path/t01`), and picks are not sent.
+Each visit is logged against the team the device belongs to (by team name, never a code),
+with a first-party cookie set by the server and a copy in the browser, so a returning device
+counts once. It is directional, not exact: a second device or a cleared browser looks like
+a new one. Commissioner, Usage shows it by person, screen or day, with **Exclude me** on by
+default. Vercel Web Analytics also runs, with no cookies, for anonymous page counts.
 
 ## Run locally
 

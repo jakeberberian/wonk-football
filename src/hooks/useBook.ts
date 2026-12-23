@@ -10,7 +10,7 @@ const REFRESH_MS = 30_000;
 /** With no board open there is nothing to move, so a signed-in page only needs an occasional look. */
 const IDLE_REFRESH_MS = 90_000;
 /** Requests that only read. The page already has the sportsbook, so they don't ask for it again. */
-const READ_ONLY = new Set(['exposure', 'oddslog', 'betfact', 'admin']);
+const READ_ONLY = new Set(['exposure', 'oddslog', 'betfact', 'admin', 'commish', 'usage', 'roster_get', 'visit']);
 
 export interface Reply {
   ok?: boolean;

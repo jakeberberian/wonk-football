@@ -6,7 +6,8 @@ rosters.local.txt  Yahoo's "Starting Rosters" page, copied and pasted as text
 league.local.json  the data feed (only team names and ids are read)
 stats_dir          stats_player_week_<season>.csv, ..._<season-1>.csv and games.csv from nflverse-data releases
 first_week         the week the pasted injury tags are about
-Writes outlook.local.json and outlook.local.sql. The output holds team ids and numbers only.
+Writes outlook.local.json and outlook.local.sql (team ids and numbers only), plus outlook.local.roster.sql: the roster
+store for the commissioner's Rosters page, with player names and each player's expected points by week. Keep that one private.
 
 Each player is rated from box scores with this league's scoring (recent games
 count more, pulled toward last season). Each week the best legal lineup is built:
@@ -120,7 +121,10 @@ def main(rosters_path, league_path, folder, season, first, as_of, out_path):
     season=int(season); first=int(first)
     read_schedule(folder, season)
     WEEKS=range(first,18)
-    rosters=parse_rosters(open(rosters_path, encoding='utf-8').read(), json.load(open(league_path)))
+    if rosters_path.endswith('.json'):
+        rosters=json.load(open(rosters_path, encoding='utf-8'))  # already read once: {team: [{slot, name, nfl, pos, tag}]}
+    else:
+        rosters=parse_rosters(open(rosters_path, encoding='utf-8').read(), json.load(open(league_path)))
     plain=lambda s: re.sub(r'\s+(Jr\.?|Sr\.?|II|III|IV)$','',s).replace('.','').replace("'",'').replace('\u2019','').lower()
     data={s:load(s) for s in (season-1,season)}
     rep=replacement(data[season-1])
@@ -202,19 +206,21 @@ def main(rosters_path, league_path, folder, season, first, as_of, out_path):
             cands.append((fl+pr*(inf['rating']-fl),p['pos'],p['name']))
         typical,_=lineup(cands,typical_floor)
         weeks={}
+        per_player=[{} for _ in infos]
         for w in WEEKS:
             cands=[]; missing=[]
-            for pid,p,team,inf in infos:
+            for i,(pid,p,team,inf) in enumerate(infos):
                 val=points(pid,p['pos'],team,w,inf)
                 pr=0 if val is None else PLAY[p['tag']][min(w-first,2)]
                 fl=FLOOR[w][p['pos']]
                 ev=fl+pr*((val or 0)-fl) if val is not None else 0
+                per_player[i][w]=round(ev,1)
                 cands.append((ev,p['pos'],p['name']))
                 if pr<1 and inf['rating']>=rep[p['pos']] and p['pos'] not in ('K','DEF'):
                     missing.append((round(inf['rating'],1),p['name'],'bye' if val is None else p['tag']))
             total,used=lineup(cands,FLOOR[w])
             weeks[w]={'total':total,'lineup':used,'missing':sorted(missing,reverse=True)}
-        result[t]={'typical':typical,'weeks':weeks}
+        result[t]={'typical':typical,'weeks':weeks,'players':[(p,per_player[i]) for i,(pid,p,team,inf) in enumerate(infos)]}
 
     mean_typ=sum(r['typical'] for r in result.values())/12
     outlook={'asOf':as_of,'statsThroughWeek':through,'historyWeight':WEIGHT_HISTORY,
@@ -225,6 +231,20 @@ def main(rosters_path, league_path, folder, season, first, as_of, out_path):
     with open(re.sub(r'\.json$','',out_path)+'.sql','w') as sql:
         sql.write("insert into public.league_info (key, value) values ('roster_outlook', '"+quoted+"'::jsonb)\n"
                   "on conflict (key) do update set value = excluded.value;\n")
+    # The roster store for the commissioner's page: every player with the points he is expected to score each week.
+    q=lambda x: "'"+str(x).replace("'","''")+"'"
+    base=re.sub(r'\.json$','',out_path)
+    meta={'asOf':as_of,'weeks':list(WEEKS),
+          'floors':{str(w):{pos:round(v,2) for pos,v in FLOOR[w].items()} for w in WEEKS},
+          'typical':{t:round(r['typical'],3) for t,r in result.items()}}
+    rows=[]
+    for t,r in sorted(result.items()):
+        for n,(p,evs) in enumerate(r['players']):
+            rows.append("(%s,%s,%s,%s,%s,%s::jsonb,%d)"%(q(t),q(p['name']),q(p['pos']),q(p['nfl']),q(p['tag']),q(json.dumps({str(w):v for w,v in evs.items()},separators=(',',':'))),n))
+    with open(base+'.roster.sql','w') as sql:
+        sql.write("delete from public.roster_players where team_id in (%s);\n"%','.join(q(t) for t in result))
+        sql.write("insert into public.roster_players (team_id, name, pos, nfl, tag, weeks, sort) values\n"+",\n".join(rows)+";\n")
+        sql.write("insert into public.league_info (key, value) values ('roster_meta', %s::jsonb)\non conflict (key) do update set value = excluded.value;\n"%q(json.dumps(meta,separators=(',',':'))))
     if unmatched: print('No NFL stats found for:', ', '.join(n for n,_,_ in unmatched))
     return outlook, result
 

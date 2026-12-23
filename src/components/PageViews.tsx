@@ -5,7 +5,7 @@ import { Analytics, type BeforeSendEvent } from '@vercel/analytics/react';
 /**
  * Anonymous visitor counts (Vercel Web Analytics, no cookies). The whole app is
  * one web page, so each screen is reported as its own page, such as
- * /path/t01 or /league/trades. Picks are left out of what gets sent, and team
+ * /path/t01 or /research/luck. Picks are left out of what gets sent, and team
  * names are never in an address.
  */
 

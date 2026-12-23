@@ -7,23 +7,17 @@ import {
   SEASON_MARKETS,
   SPECIAL_MARKETS,
   WEEK_MARKETS,
-  type BoardChanges,
   type BoardLine,
   type BookState,
 } from '../../lib/book';
 import type { Game } from '../../lib/types';
-import { Segmented, type TeamLookup } from '../ui';
-import { BetFact, needsLines, People, PRIMARY, WhatMoved, type Act } from './Account';
+import type { TeamLookup } from '../ui';
+import { PRIMARY, type Act } from './Account';
 import { riskLimits } from '../../lib/bookmaker';
-import { Bookmaker, RiskStatus } from './Bookmaker';
-import { ExposurePage } from './Exposure';
-import { Prices } from './Prices';
-
-type Section = 'risk' | 'lines' | 'bets' | 'people';
-type Panel = 'stop' | 'rules' | null;
+import { RiskStatus } from './Bookmaker';
 
 /** A full-screen page over the Book, for the things you open now and then. */
-function Sheet({ id, title, onClose, children }: { id: string; title: string; onClose: () => void; children: ReactNode }) {
+export function Sheet({ id, title, onClose, children }: { id: string; title: string; onClose: () => void; children: ReactNode }) {
   useEffect(() => {
     const key = (e: KeyboardEvent) => e.key === 'Escape' && onClose();
     window.addEventListener('keydown', key);
@@ -49,125 +43,10 @@ function Sheet({ id, title, onClose, children }: { id: string; title: string; on
   );
 }
 
-const ICON = 'relative grid size-11 shrink-0 place-items-center rounded-full border';
-
-/** The commissioner's workspace: every bet, and the lines. */
-export function BetManager({
-  state,
-  teams,
-  games,
-  act,
-  onPost,
-  canPrice,
-  changes,
-  rosterAsOf,
-}: {
-  state: BookState;
-  teams: TeamLookup;
-  games: readonly Game[];
-  act: Act;
-  onPost: () => Promise<Reply>;
-  canPrice: boolean;
-  /** What a re-post would move, or null when nothing is up to compare with. */
-  changes: BoardChanges | null;
-  /** The day the rosters behind the prices were read. */
-  rosterAsOf: string | null;
-}) {
-  // With no lines up yet, start where the work is. Otherwise start on the risk.
-  const [section, setChosen] = useState<Section>(() => (needsLines(state) ? 'lines' : 'risk'));
-  const [panel, setPanel] = useState<Panel>(null);
-  const risk = state.settings.risk;
-  const held = (risk?.hold?.length ?? 0) + (risk?.holdGames?.length ?? 0);
-  const closePanel = () => setPanel(null);
-
-  return (
-    <div className="space-y-4" data-bet-manager>
-      <div className="flex items-center gap-2">
-        <div className="min-w-0 flex-1">
-          <Segmented
-            label="Bet Manager sections"
-            value={section}
-            onChange={setChosen}
-            compact
-            options={[
-              { value: 'risk', label: 'Risk' },
-              { value: 'lines', label: needsLines(state) ? 'Lines •' : 'Lines' },
-              { value: 'bets', label: 'Bets' },
-              { value: 'people', label: 'People' },
-            ]}
-          />
-        </div>
-        <button
-          type="button"
-          data-stop
-          aria-label={held ? `Take lines down (${held} held)` : 'Take lines down'}
-          onClick={() => setPanel('stop')}
-          className={`${ICON} border-bad text-bad ${held ? 'bg-bad-soft' : ''}`}
-        >
-          <svg viewBox="0 0 24 24" className="size-6" aria-hidden="true">
-            <path d="M8.2 2h7.6L22 8.2v7.6L15.8 22H8.2L2 15.8V8.2z" fill="currentColor" />
-            <rect x="7" y="10.5" width="10" height="3" rx="1.2" fill="var(--color-page)" />
-          </svg>
-          {held > 0 && (
-            <span className="absolute -right-1 -top-1 grid min-w-5 place-items-center rounded-full bg-bad px-1 text-[11px] font-extrabold text-page">
-              {held}
-            </span>
-          )}
-        </button>
-        <button
-          type="button"
-          data-rules
-          aria-label="Rules"
-          onClick={() => setPanel('rules')}
-          className={`${ICON} border-line text-muted`}
-        >
-          <svg viewBox="0 0 24 24" className="size-6" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
-            <circle cx="12" cy="12" r="3.2" />
-            <path d="M19.4 13.5a7.7 7.7 0 0 0 0-3l2-1.5-2-3.4-2.3.9a7.6 7.6 0 0 0-2.6-1.5L14 2.5h-4l-.5 2.5a7.6 7.6 0 0 0-2.6 1.5l-2.3-.9-2 3.4 2 1.5a7.7 7.7 0 0 0 0 3l-2 1.5 2 3.4 2.3-.9a7.6 7.6 0 0 0 2.6 1.5l.5 2.5h4l.5-2.5a7.6 7.6 0 0 0 2.6-1.5l2.3.9 2-3.4z" />
-          </svg>
-        </button>
-      </div>
-
-      {panel === 'stop' && (
-        <Sheet id="stop" title="Take lines down" onClose={closePanel}>
-          <TakeDown state={state} teams={teams} games={games} act={act} />
-        </Sheet>
-      )}
-      {panel === 'rules' && (
-        <Sheet id="rules" title="Rules" onClose={closePanel}>
-          <Rules state={state} teams={teams} games={games} act={act} />
-        </Sheet>
-      )}
-
-      {section === 'risk' && (
-        <Bookmaker
-          state={state}
-          games={games}
-          teams={teams}
-          act={act}
-          between={<ExposurePage state={state} teams={teams} games={games} act={act} />}
-        />
-      )}
-      {section === 'lines' && (
-        <Lines
-          state={state}
-          teams={teams}
-          games={games}
-          act={act}
-          onPost={onPost}
-          canPrice={canPrice}
-          changes={changes}
-          rosterAsOf={rosterAsOf}
-        />
-      )}
-      {section === 'bets' && <BetFact act={act} teams={teams} games={games} />}
-      {section === 'people' && <People teams={teams} act={act} me={state.me?.teamId ?? ''} state={state} />}
-    </div>
-  );
-}
+export const ICON = 'relative grid size-11 shrink-0 place-items-center rounded-full border';
 
 /** Stake and risk limits, the switches, and the lines the rules have touched. The one place for settings. */
-function Rules({ state, teams, games, act }: { state: BookState; teams: TeamLookup; games: readonly Game[]; act: Act }) {
+export function Rules({ state, teams, games, act }: { state: BookState; teams: TeamLookup; games: readonly Game[]; act: Act }) {
   const s = state.settings;
   const name = (id: string) => teams[id]?.name ?? id;
   return (
@@ -192,43 +71,7 @@ function Rules({ state, teams, games, act }: { state: BookState; teams: TeamLook
   );
 }
 
-/** The lines: post them, see where every selection opened and sits now, and set the rules. */
-function Lines({
-  state,
-  teams,
-  games,
-  act,
-  onPost,
-  canPrice,
-  changes,
-  rosterAsOf,
-}: {
-  state: BookState;
-  teams: TeamLookup;
-  games: readonly Game[];
-  act: Act;
-  onPost: () => Promise<Reply>;
-  canPrice: boolean;
-  changes: BoardChanges | null;
-  rosterAsOf: string | null;
-}) {
-  return (
-    <div className="space-y-5" data-lines-section>
-      <PostLines state={state} onPost={onPost} canPrice={canPrice} rosterAsOf={rosterAsOf} />
-      {changes && changes.count > 0 && state.board && !state.board.stale && (
-        <details data-if-repost>
-          <summary className="min-h-10 cursor-pointer py-2 text-sm font-semibold text-muted">
-            If you re-post · {changes.count} {changes.count === 1 ? 'line moves' : 'lines move'}
-          </summary>
-          <WhatMoved changes={changes} />
-        </details>
-      )}
-      <Prices state={state} teams={teams} games={games} act={act} />
-    </div>
-  );
-}
-
-function PostLines({
+export function PostLines({
   state,
   onPost,
   canPrice,
@@ -321,7 +164,7 @@ function PostLines({
 }
 
 /** How old the roster read is, in words, and whether to stop and ask before posting off it. */
-function rosterAge(asOf: string | null): { asOf: string | null; label: string; text: string; stale: boolean } {
+export function rosterAge(asOf: string | null): { asOf: string | null; label: string; text: string; stale: boolean } {
   const read = asOf ? new Date(`${asOf}T12:00:00Z`) : null;
   if (!asOf || !read || Number.isNaN(read.getTime())) {
     return { asOf: null, label: '', text: 'No roster read is loaded.', stale: true };
@@ -366,7 +209,7 @@ interface Group {
 }
 
 /** Every game, the weekly props and each season-long market, down or back up in one tap. */
-function TakeDown({
+export function TakeDown({
   state,
   teams,
   games,

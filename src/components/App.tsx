@@ -10,6 +10,7 @@ import { REGULAR_SEASON_WEEKS } from '../lib/rules';
 import { analyzePaths, computeStandings, modelGames, tiebreakOutlook } from '../lib/scenario';
 import { buildSeason } from '../lib/season';
 import { decodeScenario, encodeScenario, STATE_PARAM } from '../lib/shareState';
+import { logVisit } from '../lib/visit';
 import { currentBracketWeek, DEFAULT_VIEW, formatHash, parseHash, type TabId, type ViewState } from '../lib/viewState';
 import {
   applyPicks,
@@ -25,10 +26,11 @@ import { InstallPrompt } from './InstallPrompt';
 import { NewVersion } from './NewVersion';
 import { TeamPrompt } from './TeamPrompt';
 import { Brackets } from './Brackets';
-import { League } from './League';
+import { Money } from './Money';
 import { MyPath } from './MyPath';
 import { PageViews } from './PageViews';
 import { PickGames } from './PickGames';
+import { Research } from './Research';
 import { Sportsbook } from './Sportsbook';
 import { Standings } from './Standings';
 import { Segmented, type TeamLookup } from './ui';
@@ -37,8 +39,8 @@ const TABS = [
   { id: 'picks', label: 'Picks' },
   { id: 'path', label: 'My Path' },
   { id: 'bracket', label: 'Bracket' },
-  { id: 'odds', label: 'Sportsbook' },
-  { id: 'league', label: 'League' },
+  { id: 'odds', label: 'Wonk Book' },
+  { id: 'research', label: 'Research' },
 ] as const satisfies ReadonlyArray<{ id: TabId; label: string }>;
 
 const TEAM_KEY = 'wonk-my-team';
@@ -203,6 +205,11 @@ export function App({ data, showOdds = false }: { data: LeagueData; showOdds?: b
 
   // My Path shows the team in the link if there is one, otherwise yours.
   const pathTeamId = view.pathTeam ?? myTeamId;
+  // One count per screen shown, tagged with the team this browser picked or signed in as.
+  const screenName = formatHash(tab === 'path' ? { ...view, pathTeam: pathTeamId } : view);
+  useEffect(() => {
+    if (addressRead && teamRead && showOdds) logVisit(screenName, myTeamId);
+  }, [addressRead, teamRead, showOdds, screenName, myTeamId]);
   const analysis = useMemo(
     () => (pathTeamId && tab === 'path' ? analyzePaths(season.baseline, realGames, models, pathTeamId) : null),
     [pathTeamId, tab, season, realGames, models],
@@ -415,7 +422,7 @@ export function App({ data, showOdds = false }: { data: LeagueData; showOdds?: b
 
   return (
     <>
-      {addressRead && <PageViews screen={formatHash(tab === 'path' ? { ...view, pathTeam: pathTeamId } : view)} />}
+      {addressRead && <PageViews screen={screenName} />}
       <header className="border-b border-line">
         <div className="mx-auto flex max-w-6xl items-center gap-3 px-3 py-3 sm:px-6">
           <div className="min-w-0 flex-1">
@@ -548,6 +555,7 @@ export function App({ data, showOdds = false }: { data: LeagueData; showOdds?: b
                 ...(showOdds ? [{ value: 'challenge' as const, label: 'Challenge' }] : []),
                 { value: 'bracket' as const, label: 'Bracket' },
                 { value: 'odds' as const, label: 'Odds' },
+                { value: 'money' as const, label: 'Money' },
               ]}
             />
           </div>
@@ -564,7 +572,13 @@ export function App({ data, showOdds = false }: { data: LeagueData; showOdds?: b
           />
         )}
 
-        {tab === 'bracket' && (!regularOver || playoffView !== 'challenge' || !showOdds) && (
+        {tab === 'bracket' && regularOver && playoffView === 'money' && (
+          <div className="mx-auto max-w-2xl space-y-6">
+            <Money sim={realSim} clinch={realClinch} teams={teams} myTeamId={myTeamId} />
+          </div>
+        )}
+
+        {tab === 'bracket' && (!regularOver || playoffView !== 'money') && (!regularOver || playoffView !== 'challenge' || !showOdds) && (
           <Brackets
             section={playoffView === 'odds' && regularOver ? 'odds' : 'bracket'}
             games={data.games}
@@ -606,6 +620,7 @@ export function App({ data, showOdds = false }: { data: LeagueData; showOdds?: b
             teamList={managerList}
             myTeamId={myTeamId}
             rosterAsOf={data.outlook?.asOf ?? null}
+            rosterSavedAt={data.outlook?.savedAt ?? null}
             book={book}
             guest={guest}
             onGuest={chooseGuest}
@@ -621,24 +636,23 @@ export function App({ data, showOdds = false }: { data: LeagueData; showOdds?: b
           />
         )}
 
-        {tab === 'league' && (
-          <League
+        {tab === 'research' && (
+          <Research
             data={data}
             teams={teams}
-            sim={realSim}
-            clinch={realClinch}
             myTeamId={myTeamId}
-            view={view.league}
-            onView={(league) => show({ league })}
+            view={view.research}
+            onView={(research) => show({ research })}
             resultsWeek={view.resultsWeek}
             onResultsWeek={(resultsWeek) => show({ resultsWeek })}
           />
         )}
-        {data.outlook && (tab !== 'league' || view.league === 'money') && (
+        {data.outlook && tab !== 'research' && (
           <p className="pt-2 text-xs text-muted">
             Projections as of {shortDate(data.outlook.asOf)}.
           </p>
         )}
+        {showOdds && <p className="pt-1 text-xs text-muted">Visits are counted by team to improve the site.</p>}
       </main>
 
       {nav(

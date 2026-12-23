@@ -13,8 +13,6 @@ import {
 import type { Game } from '../../lib/types';
 import type { TeamLookup } from '../ui';
 import { PRIMARY, type Act } from './Account';
-import { riskLimits } from '../../lib/bookmaker';
-import { RiskStatus } from './RiskStatus';
 
 /** A full-screen page over the Book, for the things you open now and then. */
 export function Sheet({ id, title, onClose, children }: { id: string; title: string; onClose: () => void; children: ReactNode }) {
@@ -45,29 +43,13 @@ export function Sheet({ id, title, onClose, children }: { id: string; title: str
 
 export const ICON = 'relative grid size-11 shrink-0 place-items-center rounded-full border';
 
-/** Stake and risk limits, the switches, and the lines the rules have touched. The one place for settings. */
-export function Rules({ state, teams, games, act }: { state: BookState; teams: TeamLookup; games: readonly Game[]; act: Act }) {
+/** The stake limits in words. */
+export function StakeLimits({ state }: { state: BookState }) {
   const s = state.settings;
-  const name = (id: string) => teams[id]?.name ?? id;
   return (
-    <>
-      <LineRules state={state} act={act} />
-      <section data-stake-limits>
-        <h3 className="text-sm font-bold">Bet limits</h3>
-        <p className="text-sm text-muted">
-          ${s.maxStake} on a game line, ${s.maxPropStake} on a weekly prop, ${s.maxFutureStake ?? 250} on a season-long pick, ${s.maxParlayStake} on a parlay.
-        </p>
-      </section>
-      <BoostSetup state={state} act={act} />
-      <FreeParlaySetup state={state} act={act} />
-      <RiskStatus
-        board={state.board?.lines ?? []}
-        limits={riskLimits(state.settings)}
-        games={games}
-        name={name}
-        held={state.settings.risk?.hold ?? []}
-      />
-    </>
+    <p className="text-sm text-muted" data-stake-limits>
+      ${s.maxStake} on a game line, ${s.maxPropStake} on a weekly prop, ${s.maxFutureStake ?? 250} on a season-long pick, ${s.maxParlayStake} on a parlay.
+    </p>
   );
 }
 
@@ -331,7 +313,7 @@ export function TakeDown({
 }
 
 /** The weekly free parlay: on or off, the stake the house pays, and the fewest legs. */
-function FreeParlaySetup({ state, act }: { state: BookState; act: Act }) {
+export function FreeParlaySetup({ state, act }: { state: BookState; act: Act }) {
   const live = state.settings.freeParlay;
   const [enabled, setEnabled] = useState(live?.enabled === true);
   const [stake, setStake] = useState(String(live?.stake ?? 25));
@@ -351,7 +333,6 @@ function FreeParlaySetup({ state, act }: { state: BookState; act: Act }) {
   const field = 'mt-1 min-h-11 w-full rounded-lg border border-faint/50 bg-page px-2 text-sm text-ink';
   return (
     <section data-free-setup aria-label="Free parlay" className="space-y-2">
-      <h3 className="text-sm font-bold">Free parlay</h3>
       <p className="text-xs text-muted">
         One per person per week, ${stake} paid by the house. A win pays the profit only and a loss costs nothing. Not for sell-back.
       </p>
@@ -406,7 +387,7 @@ function FreeParlaySetup({ state, act }: { state: BookState; act: Act }) {
 }
 
 /** The weekly boost token: on or off, how much bigger the win is, and the biggest bet it covers. */
-function BoostSetup({ state, act }: { state: BookState; act: Act }) {
+export function BoostSetup({ state, act }: { state: BookState; act: Act }) {
   const live = state.settings.boost;
   const [enabled, setEnabled] = useState(live?.enabled === true);
   const [pct, setPct] = useState(String(live?.pct ?? 25));
@@ -426,7 +407,6 @@ function BoostSetup({ state, act }: { state: BookState; act: Act }) {
   const field = 'mt-1 min-h-11 w-full rounded-lg border border-faint/50 bg-page px-2 text-sm text-ink';
   return (
     <section data-boost-setup aria-label="Weekly boost" className="space-y-2">
-      <h3 className="text-sm font-bold">Weekly boost</h3>
       <p className="text-xs text-muted">
         One per person per week, on a single bet up to ${maxStake}. Not for parlays or sell-back.
       </p>
@@ -481,14 +461,13 @@ function BoostSetup({ state, act }: { state: BookState; act: Act }) {
 }
 
 /** The two switches that decide how the book protects itself. */
-function LineRules({ state, act }: { state: BookState; act: Act }) {
+export function LineRules({ state, act }: { state: BookState; act: Act }) {
   const cashout = state.settings.cashout?.enabled !== false;
   const futuresAll = state.settings.cashout?.futuresAll === true;
   const risk = state.settings.risk?.enabled !== false;
   const row = 'flex items-center justify-between gap-3 border-t border-line py-2';
   return (
     <section data-line-rules aria-label="Line rules">
-      <h3 className="text-sm font-bold">Protect the book</h3>
       <div className={row}>
         <p className="min-w-0 text-sm">
           <span className="block font-semibold">Risk rules</span>

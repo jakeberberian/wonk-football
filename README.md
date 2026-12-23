@@ -55,7 +55,7 @@ The consolation bracket seeds 7th to 12th the same way. Its `fifth` game is the
 
 Run this once a week's games are final (Monday night or Tuesday). From a phone:
 
-1. **Final scores and Close week.** Wonk Book, Commissioner, Settings. Type the final scores
+1. **Final scores and Close week.** Wonk Book, Commissioner, Post, Final scores and close the week. Type the final scores
    for the week and save them, then tap **Close Week N**. That labels the site "Through Week N"
    and, after Weeks 15 and 16, builds the next round's games (ties go to the better seed).
    It refuses until every game is final. (`supabase/advance_week.sql` does the same by hand.)
@@ -191,13 +191,13 @@ suspended or season-long ones. A boosted bet is stored at the boosted price with
 `book_bets.boosted` set; a cancelled bet frees the token. It can't go in a parlay or be
 sold back, and it still counts toward the normal game limit and the own-game rule.
 
-Commissioner only: the Book tab (called Bet Manager inside), all in one place, with four sections.
-Overview (what the open bets could cost and how the book is doing, with charts),
-Lines (post or re-post the week's lines with a plain-text list of what would move,
-plus the Bet of the Week and the risk-rule and sell-back switches), Bets (By line: worst case, who has the
-money, take down and buy back; Every bet: cards in team names with person and status
-filters and a CSV download; Line moves: every price move) and People (sign-ins and
-PIN resets). The database has the same rows as `book_bet_fact` and `book_leg_fact`. Prices are kept as American and decimal.
+Commissioner only: the Commissioner tab, with four sections and a Settings button (the sliders icon).
+Post (how fresh the lines are, post or re-post, take lines down, what a re-post would move, the
+moves since the post, and the week's final scores and Close week), All bets (every bet: search,
+one Filters button, group by, CSV), Rosters, and Usage. Settings holds People and PINs, the
+risk and sell-back switches, bet limits, the free parlay, the weekly boost and the risk
+status, one open at a time. The database has the same rows as `book_bet_fact` and `book_leg_fact`.
+Prices are kept as American and decimal.
 
 Pricing lives in `src/lib/odds.ts`:
 

@@ -6,6 +6,7 @@ import type { Reply } from '../../hooks/useBook';
 import { formatPrice } from '../../lib/odds';
 import type { Game } from '../../lib/types';
 import { Heading, Section, type TeamLookup } from '../ui';
+import { Pick } from './Filters';
 import { bucks, ResultPill } from './parts';
 
 type Act = (action: string, payload?: Record<string, unknown>) => Promise<Reply>;
@@ -305,28 +306,18 @@ export function MyBets({
         )}
       </dl>
       {me.bets.length > 0 && (
-        <div role="group" aria-label="Filter bets" className="flex flex-wrap gap-2" data-bet-filter>
-          {(
-            [
-              ['all', 'All', me.bets.length],
-              ['open', 'Open', open.length],
-              ['won', 'Won', wins.length],
-              ['lost', 'Lost', losses.length],
-            ] as const
-          ).map(([id, label, count]) => (
-            <button
-              key={id}
-              type="button"
-              aria-pressed={filter === id}
-              onClick={() => setFilter(id)}
-              data-filter={id}
-              className={`min-h-10 rounded-full px-4 text-sm font-semibold ${
-                filter === id ? 'bg-accent text-page' : 'bg-raised text-ink'
-              }`}
-            >
-              {label} <span className="tabular-nums opacity-70">{count}</span>
-            </button>
-          ))}
+        <div className="max-w-xs" data-bet-filter>
+          <Pick<'all' | 'open' | 'won' | 'lost'>
+            label="Show"
+            value={filter}
+            onChange={setFilter}
+            options={[
+              ['all', `All (${me.bets.length})`],
+              ['open', `Open (${open.length})`],
+              ['won', `Won (${wins.length})`],
+              ['lost', `Lost (${losses.length})`],
+            ]}
+          />
         </div>
       )}
       {(filter === 'all' || filter === 'open') && (

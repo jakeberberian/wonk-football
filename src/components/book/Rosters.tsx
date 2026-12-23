@@ -5,6 +5,7 @@ import { usePolling } from '../../hooks/usePolling';
 import { bestLineup, POSITIONS, weekOutlook, type Position, type RosterMeta, type RosterPlayer } from '../../lib/commish';
 import type { TeamInfo } from '../../lib/types';
 import type { TeamLookup } from '../ui';
+import { Pick } from './Filters';
 import { PRIMARY, type Act } from './Account';
 
 interface Loaded {
@@ -112,14 +113,12 @@ export function Rosters({ act, teams, teamList, onToast }: { act: Act; teams: Te
 
   return (
     <div className="space-y-3" data-rosters>
-      <select aria-label="Team" value={teamId} onChange={(e) => setTeamId(e.target.value)} className="min-h-11 w-full rounded-lg border border-faint/50 bg-page px-2 text-base">
-        {teamList.map((t) => (
-          <option key={t.id} value={t.id}>
-            {t.manager ? `${t.manager} · ${t.name}` : t.name}
-            {drafts[t.id] ? ' •' : ''}
-          </option>
-        ))}
-      </select>
+      <Pick<string>
+        label="Team"
+        value={teamId}
+        onChange={setTeamId}
+        options={teamList.map((t) => [t.id, `${t.manager ? `${t.manager} · ${t.name}` : t.name}${drafts[t.id] ? ' •' : ''}`] as const)}
+      />
       <p className="text-xs text-muted">
         Projections are points per week. Zero a player to rule him out; the next best player at that spot steps in. Names stay here and never reach the league.
         {data.savedAt ? ` Last edited ${new Date(data.savedAt).toLocaleString('en-US', { timeZone: 'America/New_York', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })}.` : ''}
@@ -205,7 +204,7 @@ export function Rosters({ act, teams, teamList, onToast }: { act: Act; teams: Te
           </div>
         </div>
       ) : (
-        <button type="button" className="min-h-11 w-full rounded-lg border border-line px-4 text-sm font-bold" onClick={() => setAdding(true)}>
+        <button type="button" className="min-h-10 text-sm font-semibold text-accent" onClick={() => setAdding(true)}>
           Add a player
         </button>
       )}

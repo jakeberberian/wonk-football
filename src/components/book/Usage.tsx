@@ -5,6 +5,7 @@ import { usePolling } from '../../hooks/usePolling';
 import { agoWords, type UsageRow } from '../../lib/commish';
 import type { TeamLookup } from '../ui';
 import type { Act } from './Account';
+import { Pick, PickGrid } from './Filters';
 
 const SCREEN_WORDS: Record<string, string> = {
   picks: 'Picks',
@@ -67,23 +68,27 @@ export function Usage({ act, teams }: { act: Act; teams: TeamLookup }) {
 
   return (
     <div className="space-y-3" data-usage>
-      <label className="flex min-h-10 items-center gap-2 text-sm font-semibold">
-        <input type="checkbox" checked={hideMe} onChange={(e) => setHideMe(e.target.checked)} className="size-5" />
-        Exclude me
-      </label>
-      <div role="group" aria-label="Group usage" className="flex gap-1.5">
-        {(['person', 'screen', 'day'] as const).map((v) => (
-          <button
-            key={v}
-            type="button"
-            aria-pressed={by === v}
-            onClick={() => setBy(v)}
-            className={`min-h-9 rounded-full border px-3 text-sm font-semibold ${by === v ? 'border-accent bg-accent text-page' : 'border-line'}`}
-          >
-            By {v}
-          </button>
-        ))}
-      </div>
+      <PickGrid>
+        <Pick<'person' | 'screen' | 'day'>
+          label="Group by"
+          value={by}
+          onChange={setBy}
+          options={[
+            ['person', 'Person'],
+            ['screen', 'Screen'],
+            ['day', 'Day'],
+          ]}
+        />
+        <Pick<'others' | 'everyone'>
+          label="Show"
+          value={hideMe ? 'others' : 'everyone'}
+          onChange={(next) => setHideMe(next === 'others')}
+          options={[
+            ['others', 'Everyone but me'],
+            ['everyone', 'Everyone'],
+          ]}
+        />
+      </PickGrid>
       <p className="text-sm text-muted" data-usage-summary>
         {totalViews} {totalViews === 1 ? 'view' : 'views'}
         {since ? ` since ${dayWords(new Date(since).toLocaleDateString('en-CA', { timeZone: 'America/New_York' }))}` : ''}. Each browser is

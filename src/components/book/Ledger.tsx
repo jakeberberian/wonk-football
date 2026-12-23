@@ -7,6 +7,7 @@ import { agoWords, lastSessions, summarizePeople, type CommishData } from '../..
 import { formatPrice } from '../../lib/odds';
 import type { Game } from '../../lib/types';
 import type { TeamLookup } from '../ui';
+import { FilterBar, Pick } from './Filters';
 import { bucks, easternTime } from './parts';
 
 type Status = 'all' | 'open' | 'won' | 'lost' | 'cashed' | 'void';
@@ -29,6 +30,18 @@ const GROUPS: ReadonlyArray<[Group, string]> = [
   ['selection', 'Selection'],
   ['day', 'Day'],
 ];
+const SHAPES: ReadonlyArray<readonly [Shape, string]> = [
+  ['', 'Singles and parlays'],
+  ['single', 'Singles'],
+  ['parlay', 'Parlays'],
+  ['free', 'Free parlays'],
+];
+const STAKES: ReadonlyArray<readonly [string, string]> = [
+  ['', 'Any stake'],
+  ['0-10', 'Up to $10'],
+  ['11-50', '$11 – $50'],
+  ['51-1000', 'Over $50'],
+];
 const RESULT_WORDS: Record<BetFactRow['result'], string> = {
   open: 'Open',
   won: 'Won',
@@ -36,7 +49,6 @@ const RESULT_WORDS: Record<BetFactRow['result'], string> = {
   void: 'Refunded',
   cashed: 'Cashed out',
 };
-const SELECT = 'min-h-10 min-w-0 flex-1 rounded-lg border border-faint/50 bg-page px-2 text-sm text-ink';
 const signed = (n: number): string => `${n < 0 ? '−' : n > 0 ? '+' : ''}${bucks(Math.abs(n))}`;
 const dayWords = (day: string): string =>
   new Date(`${day}T12:00:00`).toLocaleDateString('en-US', { month: 'short', day: 'numeric', weekday: 'short' });
@@ -125,7 +137,17 @@ export function Ledger({ data, teams, games }: { data: CommishData | null; teams
   const weeks = [...new Set(rows.map((r) => r.week))].sort((a, b) => b - a);
   const days = [...new Set(rows.map((r) => easternDay(r.placed_at)))].sort().reverse();
   const bettors = [...new Map(rows.map((r) => [r.team_id, r.manager || name(r.team_id)])).entries()].sort((a, b) => a[1].localeCompare(b[1]));
-  const filtered = status !== 'all' || person || week || day || kind || shape || stake || text;
+  const activeWords = [
+    status !== 'all' ? STATUS.find(([v]) => v === status)?.[1] : '',
+    person ? bettors.find(([id]) => id === person)?.[1] : '',
+    week ? `Week ${week}` : '',
+    day === 'session' ? 'Last session' : day ? (day === today ? 'Today' : dayWords(day)) : '',
+    kind,
+    shape ? SHAPES.find(([v]) => v === shape)?.[1] : '',
+    stake ? STAKES.find(([v]) => v === stake)?.[1] : '',
+    text.trim() ? `“${text.trim()}”` : '',
+  ].filter((w): w is string => !!w);
+  const activeCount = activeWords.length;
   const clear = () => {
     setStatus('all');
     setPerson('');
@@ -155,98 +177,42 @@ export function Ledger({ data, teams, games }: { data: CommishData | null; teams
 
   return (
     <div className="space-y-3" data-ledger>
-      <div role="group" aria-label="Bet status" className="flex flex-wrap gap-1.5">
-        {STATUS.map(([value, label]) => (
-          <button
-            key={value}
-            type="button"
-            aria-pressed={status === value}
-            onClick={() => setStatus(value)}
-            className={`min-h-9 rounded-full border px-3 text-sm font-semibold ${status === value ? 'border-accent bg-accent text-page' : 'border-line'}`}
-          >
-            {label}
-            {value !== 'all' && <span className="ml-1 opacity-70">{rows.filter((r) => r.result === value).length}</span>}
-          </button>
-        ))}
-      </div>
-
-      <div className="flex flex-wrap gap-2">
-        <select aria-label="Person" value={person} onChange={(e) => setPerson(e.target.value)} className={SELECT}>
-          <option value="">Everyone</option>
-          {bettors.map(([id, label]) => (
-            <option key={id} value={id}>
-              {label}
-            </option>
-          ))}
-        </select>
-        <select aria-label="Week" value={week} onChange={(e) => setWeek(e.target.value)} className={SELECT}>
-          <option value="">All weeks</option>
-          {weeks.map((w) => (
-            <option key={w} value={w}>
-              Week {w}
-            </option>
-          ))}
-        </select>
-        <select aria-label="Day" value={day} onChange={(e) => setDay(e.target.value)} className={SELECT}>
-          <option value="">Any day</option>
-          <option value="session">Last session</option>
-          {days.map((d) => (
-            <option key={d} value={d}>
-              {d === today ? 'Today' : dayWords(d)}
-            </option>
-          ))}
-        </select>
-        <select aria-label="Market type" value={kind} onChange={(e) => setKind(e.target.value)} className={SELECT}>
-          <option value="">All types</option>
-          {Object.values(CLASS_TITLES).map((t) => (
-            <option key={t} value={t}>
-              {t}
-            </option>
-          ))}
-        </select>
-        <select aria-label="Bet shape" value={shape} onChange={(e) => setShape(e.target.value as Shape)} className={SELECT}>
-          <option value="">Singles and parlays</option>
-          <option value="single">Singles</option>
-          <option value="parlay">Parlays</option>
-          <option value="free">Free parlays</option>
-        </select>
-        <select aria-label="Stake" value={stake} onChange={(e) => setStake(e.target.value)} className={SELECT}>
-          <option value="">Any stake</option>
-          <option value="0-10">Up to $10</option>
-          <option value="11-50">$11 – $50</option>
-          <option value="51-1000">Over $50</option>
-        </select>
-      </div>
-      <input
-        type="search"
-        aria-label="Search bets"
+      <FilterBar
+        search={text}
+        onSearch={setText}
         placeholder="Search a team, manager or pick"
-        value={text}
-        onChange={(e) => setText(e.target.value)}
-        className="min-h-10 w-full rounded-lg border border-faint/50 bg-page px-3 text-sm"
-      />
-
-      <div className="flex items-center gap-2">
-        <select
-          aria-label="Group by"
+        active={activeCount}
+        summary={activeWords.join(' · ')}
+        onClear={clear}
+      >
+        <Pick<Status>
+          label="Status"
+          value={status}
+          onChange={setStatus}
+          options={STATUS.map(([value, label]) => [value, value === 'all' ? 'All' : `${label} (${rows.filter((r) => r.result === value).length})`] as const)}
+        />
+        <Pick<string> label="Person" value={person} onChange={setPerson} options={[['', 'Everyone'], ...bettors]} />
+        <Pick<string> label="Week" value={week} onChange={setWeek} options={[['', 'All weeks'], ...weeks.map((w) => [String(w), `Week ${w}`] as const)]} />
+        <Pick<string>
+          label="Day"
+          value={day}
+          onChange={setDay}
+          options={[['', 'Any day'], ['session', 'Last session'], ...days.map((d) => [d, d === today ? 'Today' : dayWords(d)] as const)]}
+        />
+        <Pick<string> label="Market type" value={kind} onChange={setKind} options={[['', 'All types'], ...Object.values(CLASS_TITLES).map((t) => [t, t] as const)]} />
+        <Pick<Shape> label="Bet type" value={shape} onChange={setShape} options={SHAPES} />
+        <Pick<string> label="Stake" value={stake} onChange={setStake} options={STAKES} />
+        <Pick<Group>
+          label="Group by"
           value={group}
-          onChange={(e) => {
-            setGroup(e.target.value as Group);
+          onChange={(next) => {
+            setGroup(next);
             setDrill(null);
             setAll(false);
           }}
-          className={SELECT}
-        >
-          {GROUPS.map(([value, label]) => (
-            <option key={value} value={value}>
-              {value === 'bets' ? 'Each bet' : `Group by ${label.toLowerCase()}`}
-            </option>
-          ))}
-        </select>
-        <button type="button" onClick={download} disabled={!matching.length} className="min-h-10 shrink-0 rounded-lg bg-raised px-3 text-sm font-bold disabled:opacity-40">
-          CSV
-        </button>
-      </div>
+          options={GROUPS}
+        />
+      </FilterBar>
 
       <div className="grid grid-cols-2 gap-x-4 gap-y-1 rounded-xl bg-card p-3 text-sm tabular-nums" data-ledger-totals>
         <p>
@@ -268,11 +234,11 @@ export function Ledger({ data, teams, games }: { data: CommishData | null; teams
           </b>
         </p>
       </div>
-      {filtered && (
-        <button type="button" onClick={clear} className="min-h-9 text-sm font-semibold text-accent">
-          Clear filters
+      <div className="flex justify-end">
+        <button type="button" onClick={download} disabled={!matching.length} className="min-h-9 text-sm font-semibold text-accent disabled:opacity-40">
+          Download CSV
         </button>
-      )}
+      </div>
       {!matching.length && <p className="text-sm text-muted">No bets match.</p>}
 
       {drill && (

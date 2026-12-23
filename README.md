@@ -61,10 +61,10 @@ Run this once a week's games are final (Monday night or Tuesday). From a phone:
    It refuses until every game is final. (`supabase/advance_week.sql` does the same by hand.)
 2. **Rosters, Wednesday after waivers.** Commissioner, Rosters: zero out an injured player,
    add a pickup with his projection, or nudge a team with the manual +/- (see below).
-3. **Post the lines.** Commissioner, Lines. The freshness card says how old the lines are,
+3. **Post the lines.** Commissioner, Post. The freshness card says how old the lines are,
    whether rosters changed since, and what a re-post would move. Betting closes Thursday
    8:15 PM ET (`book_weeks`).
-4. **Spot check.** Commissioner, Ledger: filter Open to see nothing is left that should have
+4. **Spot check.** Commissioner, All bets: Filters, Status, Open to see nothing is left that should have
    settled. Playoffs, Challenge: the new points look right.
 
 ## Trade grades
@@ -247,7 +247,7 @@ projections use season scoring only.
 Each visit is logged against the team the device belongs to (by team name, never a code),
 with a first-party cookie set by the server and a copy in the browser, so a returning device
 counts once. It is directional, not exact: a second device or a cleared browser looks like
-a new one. Commissioner, Usage shows it by person, screen or day, with **Exclude me** on by
+a new one. Commissioner, Usage shows it by person, screen or day, with “Everyone but me” on by
 default. Vercel Web Analytics also runs, with no cookies, for anonymous page counts.
 
 ## Run locally

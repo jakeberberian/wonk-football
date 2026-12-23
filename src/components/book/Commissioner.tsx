@@ -59,8 +59,8 @@ export function Commissioner({
         onChange={setSection}
         compact
         options={[
-          { value: 'lines', label: needsLines(state) ? 'Lines •' : 'Lines' },
-          { value: 'ledger', label: 'Ledger' },
+          { value: 'lines', label: needsLines(state) ? 'Post •' : 'Post' },
+          { value: 'ledger', label: 'All bets' },
           { value: 'rosters', label: 'Rosters' },
           { value: 'usage', label: 'Usage' },
           { value: 'settings', label: 'Settings' },
